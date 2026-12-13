@@ -5,7 +5,7 @@ from pathlib import Path
 
 IST = timezone(timedelta(hours=5, minutes=30))
 APP = Path(__file__).resolve().parent
-LOG_FILE = APP / "live_alerts.csv"
+LOG_FILE = APP / "board_alerts.csv"
 
 CSV_FIELDS = [
     "logged_at_ist", "match_id", "league", "minute", "clock",

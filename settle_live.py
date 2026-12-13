@@ -4,8 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent
-ALERTS_FILE = APP / "live_alerts.csv"
-SETTLED_FILE = APP / "live_alerts_settled.csv"
+ALERTS_FILE = APP / "board_alerts.csv"
+SETTLED_FILE = APP / "board_alerts_settled.csv"
 
 SLUG_MAP = {
     "E0": "eng.1", "E1": "eng.2", "SP1": "esp.1", "I1": "ita.1",
@@ -32,9 +32,9 @@ def fetch_final_score(item):
         with urllib.request.urlopen(req, timeout=8) as r:
             data = json.loads(r.read().decode("utf-8"))
         comp = data.get("header", {}).get("competitions", [{}])[0]
-        state = comp.get("status", {}).get("type", {}).get("state", "")
-        if state != "post":
-            return match_id, None  # Match not finished yet
+        st_name = comp.get("status", {}).get("type", {}).get("name", "")
+        if st_name not in ("STATUS_FULL_TIME", "STATUS_FINAL"):
+            return match_id, None  # Not finished in regular time
         scores = {}
         for c in comp.get("competitors", []):
             scores[c.get("homeAway")] = int(c.get("score") or 0)
@@ -81,7 +81,7 @@ def grade_alert(row, ft_h, ft_a):
 
 def main():
     if not ALERTS_FILE.exists():
-        print("No live_alerts.csv found yet. Run live_board.py during live matches first.")
+        print("No board_alerts.csv found yet. Run live_board.py during live matches first.")
         return
 
     with ALERTS_FILE.open("r", encoding="utf-8", newline="") as f:

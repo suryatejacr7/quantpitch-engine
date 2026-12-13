@@ -10,6 +10,9 @@ if res.returncode != 0:
     print("ERROR: paper.py signals failed:\n" + (res.stderr or res.stdout), file=sys.stderr)
     sys.exit(res.returncode)
 out = res.stdout
+if any(err in out for err in ("Odds API error", "Odds API unreachable")):
+    print("ERROR: Odds API failure:\n" + out, file=sys.stderr)
+    sys.exit(1)
 
 blocks = re.split(r"\n(?=[A-Z0-9]{2,3} \| )", out)
 playable, watch_live = [], []
