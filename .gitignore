@@ -4,4 +4,5 @@ cache/
 ratings_cache.json
 ledger.csv
 live_alerts.csv
+live_alerts_settled.csv
 .env
