@@ -5,7 +5,11 @@ APP = Path(__file__).resolve().parent
 hours = sys.argv[1] if len(sys.argv) > 1 else "24"
 
 cmd = [sys.executable, str(APP / "paper.py"), "signals", "--extra", "--hours", hours]
-out = subprocess.run(cmd, capture_output=True, text=True).stdout
+res = subprocess.run(cmd, capture_output=True, text=True)
+if res.returncode != 0:
+    print("ERROR: paper.py signals failed:\n" + (res.stderr or res.stdout), file=sys.stderr)
+    sys.exit(res.returncode)
+out = res.stdout
 
 blocks = re.split(r"\n(?=[A-Z0-9]{2,3} \| )", out)
 playable, watch_live = [], []

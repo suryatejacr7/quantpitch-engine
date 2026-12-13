@@ -1,0 +1,547 @@
+{
+  "data_through": "2026-09-03",
+  "params": {
+    "xi": 0.0019,
+    "l2": 1.5,
+    "l2_home": 40.0,
+    "sot": 0.5
+  },
+  "validation": "2019-07 to 2022-06",
+  "test": "2022-07 to 2026-09",
+  "1x2": {
+    "matches": 13586,
+    "model_weight_in_blend": 0.0,
+    "logloss": {
+      "league_average_guess": 1.0721,
+      "model": 0.9929,
+      "bookmaker": 0.9751,
+      "blend": 0.9751
+    },
+    "flat_bets_model_only": {
+      "ev>=0.0": {
+        "bets": 11280,
+        "roi_pct": -14.33,
+        "ci95_pct": [
+          -17.45,
+          -11.12
+        ]
+      },
+      "ev>=0.05": {
+        "bets": 8388,
+        "roi_pct": -17.68,
+        "ci95_pct": [
+          -21.68,
+          -13.85
+        ]
+      },
+      "ev>=0.1": {
+        "bets": 6108,
+        "roi_pct": -20.4,
+        "ci95_pct": [
+          -25.08,
+          -15.58
+        ]
+      }
+    },
+    "flat_bets_blend": {
+      "ev>=0.0": {
+        "bets": 0,
+        "roi_pct": null,
+        "ci95_pct": null
+      },
+      "ev>=0.02": {
+        "bets": 0,
+        "roi_pct": null,
+        "ci95_pct": null
+      },
+      "ev>=0.05": {
+        "bets": 0,
+        "roi_pct": null,
+        "ci95_pct": null
+      }
+    },
+    "calibration_model": [
+      {
+        "range": "0.0-0.2",
+        "n": 4598,
+        "predicted": 0.152,
+        "actual": 0.121
+      },
+      {
+        "range": "0.2-0.3",
+        "n": 17495,
+        "predicted": 0.255,
+        "actual": 0.25
+      },
+      {
+        "range": "0.3-0.4",
+        "n": 7531,
+        "predicted": 0.347,
+        "actual": 0.337
+      },
+      {
+        "range": "0.4-0.5",
+        "n": 5660,
+        "predicted": 0.447,
+        "actual": 0.46
+      },
+      {
+        "range": "0.5-0.6",
+        "n": 3187,
+        "predicted": 0.544,
+        "actual": 0.568
+      },
+      {
+        "range": "0.6-0.7",
+        "n": 1506,
+        "predicted": 0.643,
+        "actual": 0.701
+      },
+      {
+        "range": "0.7-1.0",
+        "n": 781,
+        "predicted": 0.761,
+        "actual": 0.823
+      }
+    ]
+  },
+  "ou": {
+    "matches": 13586,
+    "model_weight_in_blend": 0.0,
+    "logloss": {
+      "league_average_guess": 0.6912,
+      "model": 0.6775,
+      "bookmaker": 0.6721,
+      "blend": 0.6721
+    },
+    "flat_bets_model_only": {
+      "ev>=0.0": {
+        "bets": 8074,
+        "roi_pct": -5.72,
+        "ci95_pct": [
+          -7.93,
+          -3.43
+        ]
+      },
+      "ev>=0.05": {
+        "bets": 4136,
+        "roi_pct": -5.42,
+        "ci95_pct": [
+          -8.78,
+          -2.12
+        ]
+      },
+      "ev>=0.1": {
+        "bets": 1961,
+        "roi_pct": -5.42,
+        "ci95_pct": [
+          -10.47,
+          -0.19
+        ]
+      }
+    },
+    "flat_bets_blend": {
+      "ev>=0.0": {
+        "bets": 0,
+        "roi_pct": null,
+        "ci95_pct": null
+      },
+      "ev>=0.02": {
+        "bets": 0,
+        "roi_pct": null,
+        "ci95_pct": null
+      },
+      "ev>=0.05": {
+        "bets": 0,
+        "roi_pct": null,
+        "ci95_pct": null
+      }
+    },
+    "calibration_model": [
+      {
+        "range": "0.0-0.2",
+        "n": 35,
+        "predicted": 0.173,
+        "actual": 0.143
+      },
+      {
+        "range": "0.2-0.3",
+        "n": 392,
+        "predicted": 0.269,
+        "actual": 0.276
+      },
+      {
+        "range": "0.3-0.4",
+        "n": 3547,
+        "predicted": 0.364,
+        "actual": 0.379
+      },
+      {
+        "range": "0.4-0.5",
+        "n": 9612,
+        "predicted": 0.453,
+        "actual": 0.454
+      },
+      {
+        "range": "0.5-0.6",
+        "n": 9612,
+        "predicted": 0.547,
+        "actual": 0.546
+      },
+      {
+        "range": "0.6-0.7",
+        "n": 3547,
+        "predicted": 0.636,
+        "actual": 0.621
+      },
+      {
+        "range": "0.7-1.0",
+        "n": 427,
+        "predicted": 0.739,
+        "actual": 0.735
+      }
+    ]
+  },
+  "per_league": {
+    "E0": {
+      "1x2": {
+        "matches": 1457,
+        "logloss": {
+          "model": 0.9887,
+          "bookmaker": 0.9729,
+          "blend": 0.9729
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 1164,
+          "roi_pct": -8.77,
+          "ci95_pct": [
+            -19.7,
+            2.35
+          ]
+        }
+      },
+      "ou": {
+        "matches": 1457,
+        "logloss": {
+          "model": 0.6761,
+          "bookmaker": 0.6706,
+          "blend": 0.6706
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 656,
+          "roi_pct": -3.42,
+          "ci95_pct": [
+            -12.2,
+            5.47
+          ]
+        }
+      }
+    },
+    "D1": {
+      "1x2": {
+        "matches": 1173,
+        "logloss": {
+          "model": 0.9874,
+          "bookmaker": 0.9664,
+          "blend": 0.9664
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 756,
+          "roi_pct": -24.59,
+          "ci95_pct": [
+            -36.41,
+            -12.61
+          ]
+        }
+      },
+      "ou": {
+        "matches": 1173,
+        "logloss": {
+          "model": 0.6559,
+          "bookmaker": 0.6488,
+          "blend": 0.6488
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 462,
+          "roi_pct": -10.33,
+          "ci95_pct": [
+            -19.73,
+            -0.5
+          ]
+        }
+      }
+    },
+    "SP1": {
+      "1x2": {
+        "matches": 1465,
+        "logloss": {
+          "model": 0.9805,
+          "bookmaker": 0.9624,
+          "blend": 0.9624
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 1095,
+          "roi_pct": -18.33,
+          "ci95_pct": [
+            -28.34,
+            -7.64
+          ]
+        }
+      },
+      "ou": {
+        "matches": 1465,
+        "logloss": {
+          "model": 0.6762,
+          "bookmaker": 0.6701,
+          "blend": 0.6701
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 673,
+          "roi_pct": -4.72,
+          "ci95_pct": [
+            -13.03,
+            3.45
+          ]
+        }
+      }
+    },
+    "I1": {
+      "1x2": {
+        "matches": 1458,
+        "logloss": {
+          "model": 0.9879,
+          "bookmaker": 0.9681,
+          "blend": 0.9681
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 1081,
+          "roi_pct": -21.61,
+          "ci95_pct": [
+            -31.93,
+            -11.52
+          ]
+        }
+      },
+      "ou": {
+        "matches": 1458,
+        "logloss": {
+          "model": 0.6896,
+          "bookmaker": 0.6857,
+          "blend": 0.6857
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 531,
+          "roi_pct": -9.36,
+          "ci95_pct": [
+            -18.09,
+            -0.12
+          ]
+        }
+      }
+    },
+    "F1": {
+      "1x2": {
+        "matches": 1245,
+        "logloss": {
+          "model": 1.0009,
+          "bookmaker": 0.9798,
+          "blend": 0.9798
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 926,
+          "roi_pct": -19.82,
+          "ci95_pct": [
+            -31.16,
+            -7.93
+          ]
+        }
+      },
+      "ou": {
+        "matches": 1245,
+        "logloss": {
+          "model": 0.684,
+          "bookmaker": 0.676,
+          "blend": 0.676
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 559,
+          "roi_pct": -10.61,
+          "ci95_pct": [
+            -19.36,
+            -1.84
+          ]
+        }
+      }
+    },
+    "E1": {
+      "1x2": {
+        "matches": 2076,
+        "logloss": {
+          "model": 1.0437,
+          "bookmaker": 1.0355,
+          "blend": 1.0355
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 1366,
+          "roi_pct": -5.26,
+          "ci95_pct": [
+            -13.87,
+            3.94
+          ]
+        }
+      },
+      "ou": {
+        "matches": 2076,
+        "logloss": {
+          "model": 0.6884,
+          "bookmaker": 0.6853,
+          "blend": 0.6853
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 826,
+          "roi_pct": -2.48,
+          "ci95_pct": [
+            -9.14,
+            4.26
+          ]
+        }
+      }
+    },
+    "D2": {
+      "1x2": {
+        "matches": 1112,
+        "logloss": {
+          "model": 1.0467,
+          "bookmaker": 1.0342,
+          "blend": 1.0342
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 622,
+          "roi_pct": -15.5,
+          "ci95_pct": [
+            -27.32,
+            -3.78
+          ]
+        }
+      },
+      "ou": {
+        "matches": 1112,
+        "logloss": {
+          "model": 0.6774,
+          "bookmaker": 0.6742,
+          "blend": 0.6742
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 388,
+          "roi_pct": -2.87,
+          "ci95_pct": [
+            -12.83,
+            7.5
+          ]
+        }
+      }
+    },
+    "N1": {
+      "1x2": {
+        "matches": 1168,
+        "logloss": {
+          "model": 0.9512,
+          "bookmaker": 0.9392,
+          "blend": 0.9392
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 735,
+          "roi_pct": -16.26,
+          "ci95_pct": [
+            -28.29,
+            -3.35
+          ]
+        }
+      },
+      "ou": {
+        "matches": 1168,
+        "logloss": {
+          "model": 0.6637,
+          "bookmaker": 0.6583,
+          "blend": 0.6583
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 397,
+          "roi_pct": -10.0,
+          "ci95_pct": [
+            -21.39,
+            1.07
+          ]
+        }
+      }
+    },
+    "P1": {
+      "1x2": {
+        "matches": 1178,
+        "logloss": {
+          "model": 0.9257,
+          "bookmaker": 0.9033,
+          "blend": 0.9033
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 924,
+          "roi_pct": -18.79,
+          "ci95_pct": [
+            -30.89,
+            -6.54
+          ]
+        }
+      },
+      "ou": {
+        "matches": 1178,
+        "logloss": {
+          "model": 0.6764,
+          "bookmaker": 0.6687,
+          "blend": 0.6687
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 485,
+          "roi_pct": -8.45,
+          "ci95_pct": [
+            -17.71,
+            1.15
+          ]
+        }
+      }
+    },
+    "T1": {
+      "1x2": {
+        "matches": 1254,
+        "logloss": {
+          "model": 0.9857,
+          "bookmaker": 0.9526,
+          "blend": 0.9526
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 799,
+          "roi_pct": -25.3,
+          "ci95_pct": [
+            -37.47,
+            -12.51
+          ]
+        }
+      },
+      "ou": {
+        "matches": 1254,
+        "logloss": {
+          "model": 0.6759,
+          "bookmaker": 0.671,
+          "blend": 0.671
+        },
+        "roi_model_ev>=0.03": {
+          "bets": 523,
+          "roi_pct": -6.22,
+          "ci95_pct": [
+            -15.11,
+            3.05
+          ]
+        }
+      }
+    }
+  }
+}
