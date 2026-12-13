@@ -5,4 +5,5 @@ ratings_cache.json
 ledger.csv
 live_alerts.csv
 live_alerts_settled.csv
-.env
+.envoard_alerts.csv
+board_alerts_settled.csv
