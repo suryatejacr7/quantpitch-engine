@@ -64,10 +64,10 @@ def _from_football_data(refresh=False):
                 r.raise_for_status()
                 f.write_bytes(r.content)
             d = pd.read_csv(io.BytesIO(f.read_bytes()), encoding="latin-1", on_bad_lines="skip")
-            d = d.rename(columns=names)
+            d = d.rename(columns=names).reindex(columns=COLS)
             d["league"] = lg
             d["date"] = pd.to_datetime(d["date"], dayfirst=True, format="mixed", errors="coerce")
-            frames.append(d.reindex(columns=COLS))
+            frames.append(d)
     return pd.concat(frames, ignore_index=True)
 
 def _from_github(path=None):

@@ -12,7 +12,7 @@ SLUG_MAP = {
     "D1": "ger.1", "D2": "ger.2", "F1": "fra.1", "N1": "ned.1",
     "P1": "por.1", "T1": "tur.1", "B1": "bel.1", "SC0": "sco.1",
     "UCL": "uefa.champions", "UEL": "uefa.europa", "UECL": "uefa.europa.conf",
-    "MLS": "usa.1",
+    "MLS": "usa.1", "JPN": "jpn.1", "AUS": "aus.1",
 }
 
 SETTLED_FIELDS = [

@@ -1,9 +1,11 @@
+# <-- paste the updated paper.py code here
 """AI_DAFA v2: paper-trading CLI. No real money is staked anywhere in this project.
 
   python paper.py signals    fair odds, minimum +3% EV prices, log paper signals
+  python paper.py today      upcoming open picks in IST with min odds & Kelly stake
   python paper.py close      snapshot near-closing prices for open signals
-  python paper.py settle     fill results and P/L
-  python paper.py report     ROI and closing-line value per track
+  python paper.py settle     fill results and P/L (football-data + Odds API + ESPN)
+  python paper.py report     ROI, closing-line value, and live-board audit
   python paper.py alerts     live pressure radar (information only)
   python paper.py log-live   paper-log a live alert with the odds you saw
 """
@@ -14,6 +16,7 @@ import json
 import os
 import re
 import unicodedata
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,7 +25,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from core import CORE, EXTRA, HERE, LEAGUES, DixonColes, blend, devig, ev, load_matches
+from core import CORE, EXTRA, HERE, LEAGUES, DixonColes, blend, devig, ev, kelly, load_matches
 
 IST = timezone(timedelta(hours=5, minutes=30))
 DATA_DIR = Path(os.environ.get("PAPERBOOK_DIR", HERE))
@@ -32,7 +35,14 @@ FIELDS = ["track", "event_id", "market", "selection", "league", "kickoff_utc", "
           "close_p", "close_utc", "clv", "alert_id", "score_h", "score_a"]
 MIN_EV = {"model": 0.03, "line": 0.02}
 MAX_GAP = 0.12          # model and market further apart than this: flag, do not log
+MIN_ODDS = 1.45         # skip heavy chalk with razor-thin breakeven margins
+MAX_ODDS = 4.50         # cap longshot noise (9.00-19.00 underdogs distort EV & daily cap)
+MODEL_BLEND_W = 0.40    # max weight on raw model prob before computing model-track EV
 DAILY_CAP_UNITS = 10    # flat 1 unit per signal
+SETTLE_WAIT_HOURS = 2   # wait 2h after kickoff before querying live score APIs
+DEFAULT_BANKROLL = 3900.0
+DEFAULT_KELLY_FRAC = 0.25
+MAX_STAKE_FRAC = 0.05   # hard cap at 5% of bankroll per bet
 NOT_BETTABLE = ("pinnacle", "betfair_ex", "matchbook", "smarkets")
 TARGET_EV = 0.03        # printed minimum price
 ODDS_URL = "https://api.the-odds-api.com/v4/sports"
@@ -51,9 +61,15 @@ def norm(name):
     s = re.sub(r"\b(fc|afc|sc|cf)\b", " ", s)
     return re.sub(r"[^a-z0-9]", "", s)
 
+def _load_aliases():
+    p = HERE / "teams.json"
+    if not p.exists():
+        return {}
+    return {norm(k): v for k, v in json.loads(p.read_text(encoding="utf-8")).items()}
+
 def team_mapper(known):
     """Exact or explicit alias only. Never fuzzy-accepts a name."""
-    aliases = {norm(k): v for k, v in json.loads((HERE / "teams.json").read_text(encoding="utf-8")).items()}
+    aliases = _load_aliases()
     exact = {norm(t): t for t in known}
     def f(name):
         k = norm(name)
@@ -77,6 +93,15 @@ def write_ledger(rows):
         w.writeheader()
         w.writerows(rows)
     tmp.replace(LEDGER)
+
+def read_board_alerts_settled():
+    """Find board_alerts_settled.csv in DATA_DIR first, then HERE (for Colab)."""
+    for base in (DATA_DIR, HERE):
+        f = base / "board_alerts_settled.csv"
+        if f.exists() and f.stat().st_size > 0:
+            with f.open(newline="", encoding="utf-8") as fh:
+                return list(csv.DictReader(fh))
+    return []
 
 def api_key():
     key = os.environ.get("ODDS_API_KEY")
@@ -200,10 +225,18 @@ def parse_event(ev_):
                        "best": best, "book": book}
     return out
 
+def shrunk_model_probs(mp, base, market, weights):
+    """Shrink raw model probabilities toward market using log-pool blend (capped at MODEL_BLEND_W)."""
+    key = "1x2" if market == "1x2" else "ou"
+    w = min(float(weights.get(key, MODEL_BLEND_W)), MODEL_BLEND_W)
+    return blend(mp, base, w)
+
 # ---------------------------------------------------------------- commands
 def signals(args):
     codes = pick_leagues(args)
     api_key()
+    min_o = getattr(args, "min_odds", MIN_ODDS)
+    max_o = getattr(args, "max_odds", MAX_ODDS)
     d, models = None, {}
     if any(c in CORE for c in codes):
         d = load_matches(args.source, args.file, refresh=True)
@@ -217,7 +250,7 @@ def signals(args):
     idle = [c for c, f in zip(codes, flags) if not f]
     print(f"Fixtures in next {args.hours}h: {', '.join(active) or 'none'}"
           + (f" | skipped, no quota used: {', '.join(idle)}" if idle else ""))
-    print(f"Estimated cost: {2 * len(active)} credits")
+    print(f"Estimated cost: {2 * len(active)} credits | Odds filter: {min_o:.2f}-{max_o:.2f}")
     weights = json.loads((HERE / "weights.json").read_text())
     ledger = read_ledger()
     have = {(r["track"], r["event_id"], r["market"], r["selection"]) for r in ledger}
@@ -252,6 +285,7 @@ def signals(args):
                     mp = np.array([p[s] for s in m["sel"]])
                     mp = mp / mp.sum()
                 ref, gap = m["ref"], 0.0
+                base = ref if ref is not None else m["cons"]
                 if ref is None:
                     print(f"  {name:5s} no Pinnacle price: no target, no line signal")
                 else:
@@ -260,34 +294,33 @@ def signals(args):
                                {"Over 2.5": (1 + TARGET_EV) / fair[0], "Under 2.5": (1 + TARGET_EV) / fair[1]})
                     print(f"  {name:5s} Min odds (+3% EV): " + " | ".join(f"{k} {v:.2f}" for k, v in targets.items()))
                 if p:
-                    base = ref if ref is not None else m["cons"]
                     gap = float(np.abs(mp - base).max())
                     print("        model odds: " + " ".join(f"{s} {1 / q:.2f}" for s, q in zip(m["sel"], mp))
                           + ("   [!] MAX_GAP: model signal blocked, check team news" if gap > MAX_GAP else ""))
                 if not loggable:
                     continue
+                p_shrunk = shrunk_model_probs(mp, base, name, weights) if p is not None else None
                 for i, s in enumerate(m["sel"]):
-                    if not m["best"][i]:
+                    price = m["best"][i]
+                    if not price or not (min_o <= price <= max_o):
                         continue
                     tracks = []
-                    if p and gap <= MAX_GAP:
-                        tracks.append(("model", ev(mp[i], m["best"][i])))
+                    if p_shrunk is not None and gap <= MAX_GAP:
+                        tracks.append(("model", ev(p_shrunk[i], price)))
                     if ref is not None:
-                        tracks.append(("line", ev(ref[i], m["best"][i])))
-                    base = ref if ref is not None else m["cons"]
+                        tracks.append(("line", ev(ref[i], price)))
                     for track, value in tracks:
                         if value >= MIN_EV[track]:
                             candidates.append({
                                 "track": track, "event_id": e["id"], "market": name, "selection": s,
                                 "league": lg, "kickoff_utc": ko.isoformat(), "home": home, "away": away,
-                                "created_utc": now().isoformat(timespec="seconds"), "odds": m["best"][i],
+                                "created_utc": now().isoformat(timespec="seconds"), "odds": price,
                                 "book": m["book"][i], "model_p": round(float(mp[i]), 4) if p else "",
                                 "market_p": round(float(base[i]), 4), "ev": round(float(value), 4),
                                 "units": 1, "status": "open"})
     added = []
     for c in sorted(candidates, key=lambda c: -c["ev"]):
         k, day = (c["track"], c["event_id"], c["market"], c["selection"]), (c["track"], c["kickoff_utc"][:10])
-        # one signal per match and market per track, and a daily cap
         same = any(x[:3] == k[:3] for x in have)
         if not same and used.get(day, 0) < DAILY_CAP_UNITS:
             have.add(k)
@@ -304,6 +337,42 @@ def signals(args):
             lg, raw = u.split(": ", 1)
             known = sorted(set(d[(d.league == lg) & (d.date > d.date.max() - pd.Timedelta(days=400))].home))
             print(f"    {u}  (closest: {difflib.get_close_matches(raw, known, 3, 0.3)})")
+
+def today(args):
+    """Print upcoming open picks in IST with min playable odds (+3% EV) and Kelly stake."""
+    rows = read_ledger()
+    bankroll = float(getattr(args, "bankroll", DEFAULT_BANKROLL))
+    k_frac = float(getattr(args, "kelly_frac", DEFAULT_KELLY_FRAC))
+    cur = now()
+    open_rows = [r for r in rows if r["status"] == "open" and r["track"] != "live"]
+    upcoming = sorted([r for r in open_rows if iso(r["kickoff_utc"]) > cur], key=lambda r: r["kickoff_utc"])
+    past_open = len(open_rows) - len(upcoming)
+    if not upcoming:
+        print("No upcoming open pre-match signals.")
+        if past_open:
+            print(f"({past_open} past-kickoff open row(s) awaiting settlement — run `python paper.py settle`.)")
+        return
+    print(f"\n=== UPCOMING CARD (Bankroll: ₹{bankroll:,.0f} | {k_frac:.2f}x Kelly, cap {MAX_STAKE_FRAC:.0%}) ===")
+    hdr = f"{'KO (IST)':<15} {'LG':<4} {'TRK':<5} {'MATCH':<32} {'PICK':<8} {'ODDS':>6} {'MIN':>6} {'EV':>7} {'STAKE':>7}"
+    print(hdr)
+    print("-" * len(hdr))
+    for r in upcoming:
+        ko_ist = iso(r["kickoff_utc"]).astimezone(IST).strftime("%d %b %H:%M")
+        odds_val = float(r["odds"])
+        ev_val = float(r["ev"]) if r.get("ev") else 0.0
+        p_est = (1.0 + ev_val) / odds_val if odds_val > 0 else 0.0
+        min_o = (1.0 + TARGET_EV) / p_est if p_est > 0 else float("inf")
+        frac = min(kelly(p_est, odds_val) * k_frac, MAX_STAKE_FRAC)
+        raw_stake = frac * bankroll
+        stake = int(round(raw_stake / 10.0) * 10) if bankroll >= 500 else round(raw_stake, 2)
+        if raw_stake > 0 and stake == 0 and bankroll >= 500:
+            stake = 10
+        match = f"{r['home']} v {r['away']}"[:32]
+        pick = f"{r['market']} {r['selection']}"
+        print(f"{ko_ist:<15} {r['league']:<4} {r['track']:<5} {match:<32} {pick:<8} "
+              f"{odds_val:>6.2f} {min_o:>6.2f} {ev_val:>+6.1%} {'₹'+str(stake):>7}")
+    if past_open:
+        print(f"\n({past_open} past-kickoff open row(s) awaiting settlement.)")
 
 def close(args):
     rows = read_ledger()
@@ -326,19 +395,24 @@ def close(args):
             print(f"  {r['home']} v {r['away']} {r['selection']}: CLV {r['clv']:+.1%}")
     write_ledger(rows)
 
+def _backfill_clv(r, g):
+    if r.get("clv"):
+        return
+    cols, sels = ([g.ch, g.cd, g.ca], "HDA") if r["market"] == "1x2" else ([g.co, g.cu], "OU")
+    p = devig(cols) if all(pd.notna(c) for c in cols) else None
+    if p is not None:
+        r["close_p"] = round(float(p[sels.index(r["selection"])]), 4)
+        r["close_utc"] = "football-data closing"
+        r["clv"] = round(float(r["odds"]) * r["close_p"] - 1, 4)
+
 def settle_row(r, g):
     """Settle one ledger row from a results row g (mutates r)."""
     hg, ag = int(g.hg), int(g.ag)
     won = {"H": hg > ag, "D": hg == ag, "A": hg < ag, "O": hg + ag >= 3, "U": hg + ag < 3}[r["selection"]]
     r["status"] = "won" if won else "lost"
     r["pnl"] = round((float(r["odds"]) - 1 if won else -1) * float(r["units"]), 3)
-    if not r.get("clv"):
-        cols, sels = ([g.ch, g.cd, g.ca], "HDA") if r["market"] == "1x2" else ([g.co, g.cu], "OU")
-        p = devig(cols) if all(pd.notna(c) for c in cols) else None
-        if p is not None:
-            r["close_p"] = round(float(p[sels.index(r["selection"])]), 4)
-            r["close_utc"] = "football-data closing"
-            r["clv"] = round(float(r["odds"]) * r["close_p"] - 1, 4)
+    r["score_h"], r["score_a"] = hg, ag
+    _backfill_clv(r, g)
 
 def settle_live(r, final_h, final_a):
     """Settle a live paper row from the full-time score. Returns False if it needs a manual result."""
@@ -374,12 +448,60 @@ def espn_final(code, event_id):
     except (requests.RequestException, KeyError, ValueError, IndexError):
         return None
 
+def _team_keys(names, aliases):
+    keys = set()
+    for n in names:
+        if not n:
+            continue
+        k = norm(n)
+        keys.add(k)
+        if k in aliases:
+            keys.add(norm(aliases[k]))
+    return keys
+
+def espn_scoreboard_scores(code, start_dt, end_dt):
+    """Free ESPN fallback: list of (kickoff_dt, home_keys, away_keys, hg, ag) for finished games."""
+    slug = LEAGUES[code][1]
+    aliases = _load_aliases()
+    out = []
+    try:
+        r = requests.get(f"{ESPN_URL}/{slug}/scoreboard", timeout=10, params={
+            "dates": f"{start_dt - timedelta(days=1):%Y%m%d}-{end_dt + timedelta(days=1):%Y%m%d}",
+            "limit": 300})
+        r.raise_for_status()
+        events = r.json().get("events", [])
+    except (requests.RequestException, ValueError):
+        return out
+    for ev_ in events:
+        try:
+            comp = ev_["competitions"][0]
+            if comp["status"]["type"]["name"] not in ("STATUS_FULL_TIME", "STATUS_FINAL"):
+                continue
+            sides = {}
+            for c in comp["competitors"]:
+                t = c.get("team", {})
+                names = [t.get("displayName"), t.get("shortDisplayName"), t.get("name")]
+                sides[c["homeAway"]] = (_team_keys(names, aliases), int(c["score"]))
+            if "home" in sides and "away" in sides:
+                out.append((iso(ev_["date"]), sides["home"][0], sides["away"][0],
+                            sides["home"][1], sides["away"][1]))
+        except (KeyError, ValueError, IndexError, TypeError):
+            continue
+    return out
+
 def settle(args):
     rows, n = read_ledger(), 0
-    due = [r for r in rows if r["status"] == "open" and iso(r["kickoff_utc"]) <= now()]
+    cur = now()
+    due = [r for r in rows if r["status"] == "open" and iso(r["kickoff_utc"]) <= cur]
+    source = getattr(args, "source", "auto")
+    fpath = getattr(args, "file", None)
+
+    # 1. football-data.co.uk for CORE (also backfills closing CLV on already-settled CORE rows)
     core_due = [r for r in due if r["track"] != "live" and r["league"] in CORE]
-    if core_due:
-        d = load_matches(args.source, args.file, refresh=True)
+    need_clv = [r for r in rows if r["status"] in ("won", "lost") and r["track"] != "live"
+                and r["league"] in CORE and not r.get("clv")]
+    if core_due or need_clv:
+        d = load_matches(source, fpath, refresh=True)
         for r in core_due:
             day = pd.Timestamp(r["kickoff_utc"][:10])
             hit = d[(d.league == r["league"]) & (d.home == r["home"]) & (d.away == r["away"])
@@ -387,17 +509,52 @@ def settle(args):
             if len(hit) == 1:
                 settle_row(r, next(hit.itertuples()))
                 n += 1
-    extra_due = [r for r in due if r["track"] != "live" and r["league"] in EXTRA]
-    for lg in {r["league"] for r in extra_due}:
-        scores = {e["id"]: e for e in odds_get(f"{LEAGUES[lg][0]}/scores", daysFrom=3) or []}
-        for r in [r for r in extra_due if r["league"] == lg]:
-            e = scores.get(r["event_id"])
-            if not e or not e.get("completed") or not e.get("scores"):
-                continue
-            s = {x["name"]: int(x["score"]) for x in e["scores"]}
-            settle_row(r, argparse.Namespace(hg=s[e["home_team"]], ag=s[e["away_team"]],
-                                             ch=None, cd=None, ca=None, co=None, cu=None))
-            n += 1
+        for r in need_clv:
+            day = pd.Timestamp(r["kickoff_utc"][:10])
+            hit = d[(d.league == r["league"]) & (d.home == r["home"]) & (d.away == r["away"])
+                    & ((d.date - day).abs() <= pd.Timedelta(days=1))]
+            if len(hit) == 1:
+                _backfill_clv(r, next(hit.itertuples()))
+
+    # 2. Instant settlement via The Odds API /scores (strict event_id match) for CORE + EXTRA
+    cutoff = cur - timedelta(hours=SETTLE_WAIT_HOURS)
+    recent_floor = cur - timedelta(days=3)
+    odds_due = [r for r in due if r["status"] == "open" and r["track"] != "live"
+                and r["league"] in LEAGUES and recent_floor <= iso(r["kickoff_utc"]) <= cutoff]
+    if odds_due and os.environ.get("ODDS_API_KEY"):
+        for lg in sorted({r["league"] for r in odds_due}):
+            scores = {e["id"]: e for e in odds_get(f"{LEAGUES[lg][0]}/scores", daysFrom=3) or []}
+            for r in [r for r in odds_due if r["league"] == lg and r["status"] == "open"]:
+                e = scores.get(r["event_id"])
+                if not e or not e.get("completed") or not e.get("scores"):
+                    continue
+                s = {x["name"]: int(x["score"]) for x in e["scores"]}
+                if e["home_team"] in s and e["away_team"] in s:
+                    settle_row(r, argparse.Namespace(hg=s[e["home_team"]], ag=s[e["away_team"]],
+                                                     ch=None, cd=None, ca=None, co=None, cu=None))
+                    n += 1
+
+    # 3. Free ESPN scoreboard fallback for any still-open CORE + EXTRA rows (>2h post-kickoff)
+    espn_due = [r for r in due if r["status"] == "open" and r["track"] != "live"
+                and r["league"] in LEAGUES and iso(r["kickoff_utc"]) <= cutoff]
+    if espn_due:
+        aliases = _load_aliases()
+        for lg in sorted({r["league"] for r in espn_due}):
+            lg_rows = [r for r in espn_due if r["league"] == lg]
+            kos = [iso(r["kickoff_utc"]) for r in lg_rows]
+            games = espn_scoreboard_scores(lg, min(kos), max(kos))
+            for r in lg_rows:
+                ko = iso(r["kickoff_utc"])
+                hk, ak = _team_keys([r["home"]], aliases), _team_keys([r["away"]], aliases)
+                hits = [(hg, ag) for dt, eh, ea, hg, ag in games
+                        if abs((dt - ko).total_seconds()) <= 86400 and (hk & eh) and (ak & ea)]
+                if len(hits) == 1:
+                    hg, ag = hits[0]
+                    settle_row(r, argparse.Namespace(hg=hg, ag=ag,
+                                                     ch=None, cd=None, ca=None, co=None, cu=None))
+                    n += 1
+
+    # 4. Live track rows (manual log-live entries)
     for r in [r for r in due if r["track"] == "live"]:
         final = espn_final(r["league"], r["event_id"])
         if final is None:
@@ -422,42 +579,69 @@ def live_summary(rows):
 
 def report(args):
     rows = read_ledger()
-    if not rows:
+    board = read_board_alerts_settled()
+    if not rows and not board:
         return print("Ledger is empty.")
     rng = np.random.default_rng(1)
     def ci(x):
         lo, hi = np.percentile(rng.choice(x, (4000, len(x))).mean(1), [2.5, 97.5])
         return f"{x.mean():+.2%} (95% range {lo:+.2%} to {hi:+.2%})"
-    for track in ("model", "line"):
-        t = [r for r in rows if r["track"] == track]
-        done = [r for r in t if r["status"] in ("won", "lost")]
-        clv = np.array([float(r["clv"]) for r in t if r["clv"] and r["status"] != "open"])
-        print(f"\n[{track}] signals {len(t)}, settled {len(done)}, with closing price {len(clv)}")
-        if done:
-            print("  ROI:", ci(np.array([float(r["pnl"]) / float(r["units"]) for r in done])))
-        if len(clv):
-            print("  CLV:", ci(clv))
-        good = len(clv) >= 300 and np.percentile(rng.choice(clv, (4000, len(clv))).mean(1), 2.5) > 0
-        print("  Verdict:", "positive CLV so far, keep testing" if good else
-              "NOT PROVEN (need 300+ closing prices and a CLV range fully above zero)")
-    s = live_summary(rows)
-    print(f"\n[live] logged {s['logged']}, settled {s['settled']} ({s['wins']}W {s['losses']}L)")
-    if s["roi"] is not None:
-        hit = f"{s['hit_rate']:.1%}" if s["hit_rate"] is not None else "n/a"
-        print(f"  Hit rate {hit} | ROI {s['roi']:+.1%} (self-entered odds)")
-        if s["settled"] < 300:
-            print("  Too few results to mean anything yet (want 300+).")
+    if rows:
+        for track in ("model", "line"):
+            t = [r for r in rows if r["track"] == track]
+            done = [r for r in t if r["status"] in ("won", "lost")]
+            clv = np.array([float(r["clv"]) for r in t if r["clv"] and r["status"] != "open"])
+            print(f"\n[{track}] signals {len(t)}, settled {len(done)}, with closing price {len(clv)}")
+            if done:
+                print("  ROI:", ci(np.array([float(r["pnl"]) / float(r["units"]) for r in done])))
+            if len(clv):
+                print("  CLV:", ci(clv))
+            good = len(clv) >= 300 and np.percentile(rng.choice(clv, (4000, len(clv))).mean(1), 2.5) > 0
+            print("  Verdict:", "positive CLV so far, keep testing" if good else
+                  "NOT PROVEN (need 300+ closing prices and a CLV range fully above zero)")
+        s = live_summary(rows)
+        print(f"\n[live] logged {s['logged']}, settled {s['settled']} ({s['wins']}W {s['losses']}L)")
+        if s["roi"] is not None:
+            hit = f"{s['hit_rate']:.1%}" if s["hit_rate"] is not None else "n/a"
+            print(f"  Hit rate {hit} | ROI {s['roi']:+.1%} (self-entered odds)")
+            if s["settled"] < 300:
+                print("  Too few results to mean anything yet (want 300+).")
+    if board:
+        stats = defaultdict(lambda: {"WIN": 0, "PUSH": 0, "LOSS": 0, "SCORED": 0})
+        tot_w = tot_p = tot_l = 0
+        for r in board:
+            st = r["signal_key"].split(" -> ")[0].strip()
+            out = r["outcome"]
+            stats[st][out] += 1
+            if r.get("scored_after") == "Y":
+                stats[st]["SCORED"] += 1
+            tot_w += (out == "WIN")
+            tot_p += (out == "PUSH")
+            tot_l += (out == "LOSS")
+        dec = tot_w + tot_l
+        pct = f"{tot_w / dec:.1%}" if dec else "n/a"
+        print(f"\n[live-board] settled {len(board)} ({tot_w}W {tot_p}P {tot_l}L | {pct} ex-P)")
+        for st, d in sorted(stats.items()):
+            d_dec = d["WIN"] + d["LOSS"]
+            d_tot = d_dec + d["PUSH"]
+            wp = f"{d['WIN'] / d_dec:.1%}" if d_dec else "n/a"
+            gp = f"{d['SCORED'] / d_tot:.1%}" if d_tot else "n/a"
+            print(f"  {st:<15} {d['WIN']}W {d['PUSH']}P {d['LOSS']}L | Win {wp} | GoalAfter {gp}")
 
 # ---------------------------------------------------------------- cli
 def main():
     import radar
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["signals", "close", "settle", "report", "alerts", "log-live"])
+    ap.add_argument("command", choices=["signals", "today", "close", "settle", "report", "alerts", "log-live"])
     ap.add_argument("--source", default="auto", choices=["auto", "fd", "github"])
     ap.add_argument("--file", help="local Matches.csv")
     ap.add_argument("--hours", type=int, default=36, help="signals: look-ahead window")
     ap.add_argument("--leagues", help="signals/alerts: comma list, e.g. E0,E1,UCL")
     ap.add_argument("--extra", action="store_true", help="signals: include the 6 extra leagues")
+    ap.add_argument("--min-odds", type=float, default=MIN_ODDS, help="signals: minimum odds to log")
+    ap.add_argument("--max-odds", type=float, default=MAX_ODDS, help="signals: maximum odds to log")
+    ap.add_argument("--bankroll", type=float, default=DEFAULT_BANKROLL, help="today: bankroll in INR")
+    ap.add_argument("--kelly-frac", type=float, default=DEFAULT_KELLY_FRAC, help="today: Kelly fraction")
     ap.add_argument("--minutes", type=int, default=45, help="close: kickoff window")
     ap.add_argument("--id", type=int, help="log-live: alert number")
     ap.add_argument("--odds", type=float, help="log-live: live odds you saw")
@@ -466,7 +650,7 @@ def main():
     ap.add_argument("--mark", type=int, help="log-live: alert number to mark by hand")
     ap.add_argument("--result", choices=["won", "lost", "push"], help="log-live: with --mark")
     a = ap.parse_args()
-    {"signals": signals, "close": close, "settle": settle, "report": report,
+    {"signals": signals, "today": today, "close": close, "settle": settle, "report": report,
      "alerts": radar.alerts, "log-live": radar.log_live}[a.command](a)
 
 if __name__ == "__main__":
