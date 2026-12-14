@@ -15,6 +15,8 @@ import difflib
 import json
 import os
 import re
+import threading
+import time
 import unicodedata
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -198,20 +200,36 @@ def api_key():
         raise SystemExit("Set the ODDS_API_KEY environment variable first (see README).")
     return key
 
+_ODDS_LOCK = threading.Lock()
+_LAST_ODDS_CALL = 0.0
+ODDS_MIN_INTERVAL = 1.1  # spacing between Odds API calls to avoid 429 EXCEEDED_FREQ_LIMIT
+
 def odds_get(path, **params):
-    """GET from The Odds API. Returns a list, or None on failure. Never prints the key."""
-    try:
-        r = requests.get(f"{ODDS_URL}/{path}", params={"apiKey": api_key(), **params}, timeout=20)
-    except requests.RequestException as err:
-        print(f"[!] Odds API unreachable for {path}: {type(err).__name__}")
-        return None
-    if r.status_code != 200:
-        print(f"[!] Odds API error {r.status_code} for {path}: {r.text[:150]}")
-        return None
-    cost = r.headers.get("x-requests-last")
-    if cost and cost != "0":
-        print(f"    {path}: cost {cost}, quota left {r.headers.get('x-requests-remaining')}")
-    return r.json()
+    """GET from The Odds API with rate-limiting and 429 backoff. Never prints the key."""
+    global _LAST_ODDS_CALL
+    for attempt in range(4):
+        with _ODDS_LOCK:
+            wait = ODDS_MIN_INTERVAL - (time.monotonic() - _LAST_ODDS_CALL)
+            if wait > 0:
+                time.sleep(wait)
+            try:
+                r = requests.get(f"{ODDS_URL}/{path}", params={"apiKey": api_key(), **params}, timeout=20)
+            except requests.RequestException as err:
+                _LAST_ODDS_CALL = time.monotonic()
+                print(f"[!] Odds API unreachable for {path}: {type(err).__name__}")
+                return None
+            _LAST_ODDS_CALL = time.monotonic()
+            if r.status_code == 429 and attempt < 3:
+                time.sleep(2.0 * (attempt + 1))
+                continue
+        if r.status_code != 200:
+            print(f"[!] Odds API error {r.status_code} for {path}: {r.text[:150]}")
+            return None
+        cost = r.headers.get("x-requests-last")
+        if cost and cost != "0":
+            print(f"    {path}: cost {cost}, quota left {r.headers.get('x-requests-remaining')}")
+        return r.json()
+    return None
 
 def fetch_odds(sport):
     return odds_get(f"{sport}/odds", regions="eu", markets="h2h,totals", oddsFormat="decimal") or []
