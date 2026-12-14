@@ -103,6 +103,95 @@ def read_board_alerts_settled():
                 return list(csv.DictReader(fh))
     return []
 
+SLATE_FIELDS = [
+    "kickoff_utc", "league", "home", "away", "xg_h", "xg_a",
+    "p_h", "p_d", "p_a", "p_1x", "p_x2", "p_o25", "p_btts",
+    "odds_h", "odds_d", "odds_a", "odds_o25", "odds_u25",
+    "lean", "lean_p", "lean_odds", "flags",
+]
+
+def read_slate():
+    f = DATA_DIR / "slate.csv"
+    if not f.exists():
+        return []
+    with f.open(newline="", encoding="utf-8") as fh:
+        return list(csv.DictReader(fh))
+
+def write_slate(rows):
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    f = DATA_DIR / "slate.csv"
+    tmp = f.with_suffix(".tmp")
+    with tmp.open("w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, SLATE_FIELDS, restval="")
+        w.writeheader()
+        w.writerows(rows)
+    tmp.replace(f)
+
+def _build_slate_row(lg, ko, home, away, p, markets, weights):
+    m1 = markets.get("1x2")
+    mo = markets.get("ou25")
+    flags = []
+    if p is None:
+        flags.append("mkt-only")
+    p_h = p_d = p_a = p_1x = p_x2 = p_o25 = p_btts = ""
+    oh = od = oa = oo = ou = ""
+    lean, lean_p, lean_odds = "", 0.0, ""
+    if m1:
+        base = m1["ref"] if m1["ref"] is not None else m1["cons"]
+        if p:
+            mp = np.array([p[s] for s in m1["sel"]])
+            mp = mp / mp.sum()
+            if float(np.abs(mp - base).max()) > MAX_GAP:
+                flags.append("CHECK NEWS")
+            prob = blend(mp, base, weights.get("1x2", 0.35))
+        else:
+            prob = base
+        p_h, p_d, p_a = (round(float(v), 4) for v in prob)
+        p_1x, p_x2 = round(p_h + p_d, 4), round(p_a + p_d, 4)
+        oh, od, oa = (round(v, 2) if v else "" for v in m1["best"])
+    if mo:
+        base_o = mo["ref"] if mo["ref"] is not None else mo["cons"]
+        if p:
+            mp_o = np.array([p[s] for s in mo["sel"]])
+            mp_o = mp_o / mp_o.sum()
+            prob_o = blend(mp_o, base_o, weights.get("ou", 0.35))
+        else:
+            prob_o = base_o
+        p_o25 = round(float(prob_o[0]), 4)
+        oo, ou = (round(v, 2) if v else "" for v in mo["best"])
+    elif p:
+        p_o25 = round(float(p["O"]), 4)
+    if p:
+        p_btts = round(float(p["BTTS"]), 4)
+
+    # Pick strongest win-probability lean (zero EV filtering)
+    if p_h != "" and p_a != "":
+        if p_h >= 0.52 and p_h >= p_a:
+            lean, lean_p, lean_odds = f"{home} H", p_h, oh
+        elif p_a >= 0.52:
+            lean, lean_p, lean_odds = f"{away} A", p_a, oa
+        elif p_1x >= 0.72 and p_1x >= p_x2:
+            lean, lean_p, lean_odds = f"{home} 1X", p_1x, ""
+        elif p_x2 >= 0.72:
+            lean, lean_p, lean_odds = f"{away} X2", p_x2, ""
+        elif p_o25 != "" and p_o25 >= 0.58:
+            lean, lean_p, lean_odds = "Over 2.5", p_o25, oo
+        elif p_o25 != "" and (1 - p_o25) >= 0.58:
+            lean, lean_p, lean_odds = "Under 2.5", round(1 - p_o25, 4), ou
+        else:
+            fav = home if p_h >= p_a else away
+            lean, lean_p, lean_odds = f"Tight ({fav[:10]})", max(p_h, p_a), (oh if p_h >= p_a else oa)
+    return {
+        "kickoff_utc": ko.isoformat(), "league": lg, "home": home, "away": away,
+        "xg_h": round(float(p["xg_h"]), 2) if p else "",
+        "xg_a": round(float(p["xg_a"]), 2) if p else "",
+        "p_h": p_h, "p_d": p_d, "p_a": p_a, "p_1x": p_1x, "p_x2": p_x2,
+        "p_o25": p_o25, "p_btts": p_btts,
+        "odds_h": oh, "odds_d": od, "odds_a": oa, "odds_o25": oo, "odds_u25": ou,
+        "lean": lean, "lean_p": round(float(lean_p), 4) if lean_p else "",
+        "lean_odds": lean_odds, "flags": " | ".join(flags),
+    }
+
 def api_key():
     key = os.environ.get("ODDS_API_KEY")
     if not key:
@@ -258,7 +347,7 @@ def signals(args):
     for r in ledger:
         day = (r["track"], r["kickoff_utc"][:10])
         used[day] = used.get(day, 0) + 1
-    candidates, unmatched = [], set()
+    candidates, slate_new, unmatched = [], [], set()
     for lg in active:
         model = models.get(lg)
         mapper = team_mapper(set(model.idx)) if model else None
@@ -277,6 +366,7 @@ def signals(args):
                     home, away, loggable = h, a, True
                     if model.ready(h, a):
                         p = model.predict(h, a)
+            slate_new.append(_build_slate_row(lg, ko, home, away, p, markets, weights))
             xg = f" | model xG {p['xg_h']:.2f}-{p['xg_a']:.2f}" if p else " | no model"
             print(f"\n{lg} | {ko.astimezone(IST):%a %d %b %H:%M} IST | {home} v {away}{xg}")
             for name, m in markets.items():
@@ -327,6 +417,13 @@ def signals(args):
             used[day] = used.get(day, 0) + 1
             added.append(c)
     write_ledger(ledger + added)
+    keep_after = now() - timedelta(hours=12)
+    merged_slate = {(r['league'], r['kickoff_utc'], r['home'], r['away']): r
+                    for r in read_slate() if iso(r['kickoff_utc']) > keep_after}
+    for sr in slate_new:
+        merged_slate[(sr['league'], sr['kickoff_utc'], sr['home'], sr['away'])] = sr
+    write_slate(sorted(merged_slate.values(), key=lambda r: r['kickoff_utc']))
+    print(f'Saved {len(slate_new)} fixture(s) to full match board (slate.csv).')
     print(f"\n{len(added)} new PAPER signals logged (experimental, no proven edge):")
     for c in added:
         print(f"  [{c['track']}] {c['home']} v {c['away']} {c['market']} {c['selection']} "
@@ -339,11 +436,31 @@ def signals(args):
             print(f"    {u}  (closest: {difflib.get_close_matches(raw, known, 3, 0.3)})")
 
 def today(args):
-    """Print upcoming open picks in IST with min playable odds (+3% EV) and Kelly stake."""
+    """Print the full unfiltered upcoming match board (sorted by Win %) plus any paper picks."""
+    cur = now()
+    slate = [r for r in read_slate() if iso(r["kickoff_utc"]) > cur]
+    if slate:
+        slate.sort(key=lambda r: -float(r["lean_p"] or 0))
+        print(f"\n=== FULL MATCH BOARD ({len(slate)} Upcoming Fixtures — Sorted by Win %, No EV Filter) ===")
+        shdr = f"{'KO (IST)':<13} {'LG':<4} {'MATCH':<28} {'xG':<9} {'H/D/A %':<11} {'O2.5':>5} {'BTTS':>5} {'MKT H/D/A':<17} {'TOP LEAN & NOTES'}"
+        print(shdr)
+        print("-" * len(shdr))
+        for r in slate:
+            ko_ist = iso(r["kickoff_utc"]).astimezone(IST).strftime("%d %b %H:%M")
+            match = f"{r['home']} v {r['away']}"[:28]
+            xg = f"{float(r['xg_h']):.2f}-{float(r['xg_a']):.2f}" if r.get("xg_h") else "—"
+            hda = (f"{round(float(r['p_h'])*100):2d}/{round(float(r['p_d'])*100):2d}/{round(float(r['p_a'])*100):2d}"
+                   if r.get("p_h") else "—")
+            o25 = f"{round(float(r['p_o25'])*100)}%" if r.get("p_o25") else "—"
+            btts = f"{round(float(r['p_btts'])*100)}%" if r.get("p_btts") else "—"
+            mkt = f"{r['odds_h'] or '-'}/{r['odds_d'] or '-'}/{r['odds_a'] or '-'}"
+            lp = f" ({round(float(r['lean_p'])*100)}%)" if r.get("lean_p") else ""
+            lo = f" @{r['lean_odds']}" if r.get("lean_odds") else ""
+            fl = f"  [{r['flags']}]" if r.get("flags") else ""
+            print(f"{ko_ist:<13} {r['league']:<4} {match:<28} {xg:<9} {hda:<11} {o25:>5} {btts:>5} {mkt:<17} {r['lean']}{lp}{lo}{fl}")
     rows = read_ledger()
     bankroll = float(getattr(args, "bankroll", DEFAULT_BANKROLL))
     k_frac = float(getattr(args, "kelly_frac", DEFAULT_KELLY_FRAC))
-    cur = now()
     open_rows = [r for r in rows if r["status"] == "open" and r["track"] != "live"]
     upcoming = sorted([r for r in open_rows if iso(r["kickoff_utc"]) > cur], key=lambda r: r["kickoff_utc"])
     past_open = len(open_rows) - len(upcoming)
