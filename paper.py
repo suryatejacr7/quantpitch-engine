@@ -476,6 +476,10 @@ def today(args):
             lo = f" @{r['lean_odds']}" if r.get("lean_odds") else ""
             fl = f"  [{r['flags']}]" if r.get("flags") else ""
             print(f"{ko_ist:<13} {r['league']:<4} {match:<28} {xg:<9} {hda:<11} {o25:>5} {btts:>5} {mkt:<17} {r['lean']}{lp}{lo}{fl}")
+    if getattr(args, "clean", False):
+        if not slate:
+            print("No upcoming fixtures on the board.")
+        return
     rows = read_ledger()
     bankroll = float(getattr(args, "bankroll", DEFAULT_BANKROLL))
     k_frac = float(getattr(args, "kelly_frac", DEFAULT_KELLY_FRAC))
@@ -721,7 +725,7 @@ def report(args):
     def ci(x):
         lo, hi = np.percentile(rng.choice(x, (4000, len(x))).mean(1), [2.5, 97.5])
         return f"{x.mean():+.2%} (95% range {lo:+.2%} to {hi:+.2%})"
-    if rows:
+    if rows and not getattr(args, "clean", False):
         for track in ("model", "line"):
             t = [r for r in rows if r["track"] == track]
             done = [r for r in t if r["status"] in ("won", "lost")]
@@ -778,6 +782,7 @@ def main():
     ap.add_argument("--bankroll", type=float, default=DEFAULT_BANKROLL, help="today: bankroll in INR")
     ap.add_argument("--kelly-frac", type=float, default=DEFAULT_KELLY_FRAC, help="today: Kelly fraction")
     ap.add_argument("--minutes", type=int, default=45, help="close: kickoff window")
+    ap.add_argument("--clean", action="store_true", help="today/report: hide paper-trading ledger")
     ap.add_argument("--id", type=int, help="log-live: alert number")
     ap.add_argument("--odds", type=float, help="log-live: live odds you saw")
     ap.add_argument("--market", choices=["over", "dnb", "next"], help="log-live: market")

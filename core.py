@@ -29,6 +29,10 @@ EXTRA = {  # no model: live radar + optional Pinnacle price check
     "B1": ("soccer_belgium_first_div", "bel.1"),
     "JPN": ("soccer_japan_j_league", "jpn.1"),
     "AUS": ("soccer_australia_aleague", "aus.1"),
+    "KSA": ("soccer_saudi_arabia_pro_league", "ksa.1"),
+    "EFL": ("soccer_england_efl_cup", "eng.league_cup"),
+    "CDR": ("soccer_spain_copa_del_rey", "esp.copa_del_rey"),
+    "CIT": ("soccer_italy_coppa_italia", "ita.coppa_italia"),
 }
 LEAGUES = {**CORE, **EXTRA}
 # Chosen on 2019-22 data of E0, E1, D2, N1, P1 only (see backtest.py --tune)
