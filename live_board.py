@@ -15,13 +15,8 @@ CSV_FIELDS = [
     "signal_key", "signal_text",
 ]
 
-LEAGUES = [
-    ("E0", "eng.1"), ("E1", "eng.2"), ("SP1", "esp.1"), ("I1", "ita.1"),
-    ("D1", "ger.1"), ("D2", "ger.2"), ("F1", "fra.1"), ("N1", "ned.1"),
-    ("P1", "por.1"), ("T1", "tur.1"), ("B1", "bel.1"), ("SC0", "sco.1"),
-    ("UCL", "uefa.champions"), ("UEL", "uefa.europa"), ("UECL", "uefa.europa.conf"),
-    ("MLS", "usa.1"),
-]
+from core import LEAGUES as _CORE_LEAGUES
+LEAGUES = [(code, slug) for code, (_, slug) in _CORE_LEAGUES.items()]
 
 def fetch_league(item):
     code, slug = item
