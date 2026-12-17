@@ -33,13 +33,8 @@ def classify_tier(h: float, d: float, a: float) -> dict:
         tier, draw_trap = "D", False
 
     return {
-        "fav_side": fav_side,
-        "pre_ml": fav_ml,
-        "draw_ml": d,
-        "opp_ml": opp_ml,
-        "odds_ratio": ratio,
-        "tier": tier,
-        "draw_trap": draw_trap,
+        "fav_side": fav_side, "pre_ml": fav_ml, "draw_ml": d,
+        "opp_ml": opp_ml, "odds_ratio": ratio, "tier": tier, "draw_trap": draw_trap,
     }
 
 def parse_header_teams(header: str):
@@ -49,9 +44,26 @@ def parse_header_teams(header: str):
     if not matchup:
         return lg, "", ""
     sides = re.split(r"\s+vs?\.?\s+", matchup, maxsplit=1, flags=re.I)
-    if len(sides) != 2:
-        return lg, "", ""
-    return lg, sides[0].strip(), sides[1].strip()
+    return (lg, sides[0].strip(), sides[1].strip()) if len(sides) == 2 else (lg, "", "")
+
+def parse_today_board(today_out: str):
+    """Parse FULL MATCH BOARD rows (captures [mkt-only] cups, KSA, AUS, etc.)."""
+    rows = []
+    pat = re.compile(
+        r"^(\d{1,2}\s+[A-Za-z]{3}\s+\d{2}:\d{2})\s+([A-Z0-9]{2,6})\s+(.+?)\s+v\s+(.+?)\s{2,}.*?(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)\s"
+    )
+    for line in today_out.splitlines():
+        m = pat.match(line.strip())
+        if not m:
+            continue
+        ko, lg, home, away, h, d, a = m.groups()
+        rows.append({
+            "lg": lg.strip(), "home": home.strip(), "away": away.strip(),
+            "h": float(h), "d": float(d), "a": float(a),
+            "header": f"{lg.strip()} | {ko.strip()} IST | {home.strip()} v {away.strip()}",
+            "extra": f"MKT H {h} | D {d} | A {a}",
+        })
+    return rows
 
 def upsert_live_watch(new_entries):
     now = datetime.now(IST)
@@ -84,60 +96,69 @@ def upsert_live_watch(new_entries):
     return payload
 
 def main():
-    hours = sys.argv[1] if len(sys.argv) > 1 else "24"
-    cmd = [sys.executable, str(APP / "paper.py"), "signals", "--extra", "--hours", hours]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    if res.returncode != 0:
-        print("ERROR: paper.py signals failed:\n" + (res.stderr or res.stdout), file=sys.stderr)
-        sys.exit(res.returncode)
-    out = res.stdout
-    if any(err in out for err in ("Odds API error", "Odds API unreachable")):
-        print("ERROR: Odds API failure:\n" + out, file=sys.stderr)
-        sys.exit(1)
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    no_fetch = "--no-fetch" in sys.argv
+    hours = args[0] if args else "24"
 
-    blocks = re.split(r"\n(?=[A-Z0-9]{2,6} \| )", out)
+    fixtures = {}  # key -> dict
+    if not no_fetch:
+        cmd = [sys.executable, str(APP / "paper.py"), "signals", "--extra", "--hours", hours]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            print("ERROR: paper.py signals failed:\n" + (res.stderr or res.stdout), file=sys.stderr)
+            sys.exit(res.returncode)
+        out = res.stdout
+        if any(err in out for err in ("Odds API error", "Odds API unreachable")):
+            print("ERROR: Odds API failure:\n" + out, file=sys.stderr)
+            sys.exit(1)
+
+        for b in re.split(r"\n(?=[A-Z0-9]{2,6} \| )", out):
+            lines = [l.strip() for l in b.strip().splitlines() if l.strip()]
+            if not lines or "IST |" not in lines[0] or any("MAX_GAP" in l for l in lines):
+                continue
+            header = lines[0]
+            m_1x2 = next((l for l in lines if l.startswith("1x2 Min odds")), "")
+            m_ou = next((l for l in lines if l.startswith("ou25 Min odds")), "")
+            m = re.search(r"H (\d+\.\d+) \| D (\d+\.\d+) \| A (\d+\.\d+)", m_1x2)
+            if not m:
+                continue
+            h, d, a = map(float, m.groups())
+            lg, home, away = parse_header_teams(header)
+            if home and away:
+                key = f"{lg}|{home.lower()}|{away.lower()}"
+                fixtures[key] = {
+                    "lg": lg, "home": home, "away": away, "h": h, "d": d, "a": a,
+                    "header": header, "extra": m_1x2 + (f"\n -> {m_ou}" if m_ou else ""),
+                }
+
+    # Always merge FULL MATCH BOARD from `paper.py today` (0 API credits; catches [mkt-only] cups)
+    today_res = subprocess.run([sys.executable, str(APP / "paper.py"), "today"], capture_output=True, text=True)
+    if today_res.returncode == 0:
+        for row in parse_today_board(today_res.stdout):
+            key = f"{row['lg']}|{row['home'].lower()}|{row['away'].lower()}"
+            fixtures.setdefault(key, row)
+
     tiered = {k: [] for k, _ in TIER_META}
     watch_records = []
     now_iso = datetime.now(IST).isoformat(timespec="seconds")
 
-    for b in blocks:
-        lines = [l.strip() for l in b.strip().splitlines() if l.strip()]
-        if not lines or "IST |" not in lines[0] or any("MAX_GAP" in l for l in lines):
-            continue
-        header = lines[0]
-        m_1x2 = next((l for l in lines if l.startswith("1x2 Min odds")), "")
-        m_ou = next((l for l in lines if l.startswith("ou25 Min odds")), "")
-        m = re.search(r"H (\d+\.\d+) \| D (\d+\.\d+) \| A (\d+\.\d+)", m_1x2)
-        if not m:
-            continue
-        h, d, a = map(float, m.groups())
-        info = classify_tier(h, d, a)
+    for key, fx in fixtures.items():
+        info = classify_tier(fx["h"], fx["d"], fx["a"])
         t = info["tier"]
         flag = " [DRAW_TRAP -> DNB]" if info["draw_trap"] else ""
-        meta_line = f" -> Tier {t} | Fav @{info['pre_ml']:.2f} | Opp @{info['opp_ml']:.2f} ({info['odds_ratio']:.2f}x) | Draw @{d:.2f}{flag}"
-        entry_txt = f"{header}\n{meta_line}\n -> {m_1x2}" + (f"\n -> {m_ou}" if m_ou else "")
+        meta_line = f" -> Tier {t} | Fav @{info['pre_ml']:.2f} | Opp @{info['opp_ml']:.2f} ({info['odds_ratio']:.2f}x) | Draw @{fx['d']:.2f}{flag}"
+        entry_txt = f"{fx['header']}\n{meta_line}\n -> {fx['extra']}"
         tiered[t].append((info["pre_ml"], entry_txt))
 
         if t in ("S", "A", "B"):
-            lg, home, away = parse_header_teams(header)
-            if home and away:
-                fav_team = home if info["fav_side"] == "H" else away
-                watch_records.append({
-                    "key": f"{lg}|{home.lower()}|{away.lower()}",
-                    "league": lg,
-                    "home": home,
-                    "away": away,
-                    "fav_side": info["fav_side"],
-                    "fav_team": fav_team,
-                    "tier": t,
-                    "pre_ml": info["pre_ml"],
-                    "draw_ml": info["draw_ml"],
-                    "opp_ml": info["opp_ml"],
-                    "odds_ratio": info["odds_ratio"],
-                    "draw_trap": info["draw_trap"],
-                    "captured_at_ist": now_iso,
-                    "header": header,
-                })
+            fav_team = fx["home"] if info["fav_side"] == "H" else fx["away"]
+            watch_records.append({
+                "key": key, "league": fx["lg"], "home": fx["home"], "away": fx["away"],
+                "fav_side": info["fav_side"], "fav_team": fav_team, "tier": t,
+                "pre_ml": info["pre_ml"], "draw_ml": info["draw_ml"], "opp_ml": info["opp_ml"],
+                "odds_ratio": info["odds_ratio"], "draw_trap": info["draw_trap"],
+                "captured_at_ist": now_iso, "header": fx["header"],
+            })
 
     for t_code, title in TIER_META:
         items = sorted(tiered[t_code], key=lambda x: x[0])
