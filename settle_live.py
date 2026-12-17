@@ -14,6 +14,12 @@ SLUG_MAP = {
     "UCL": "uefa.champions", "UEL": "uefa.europa", "UECL": "uefa.europa.conf",
     "MLS": "usa.1", "JPN": "jpn.1", "AUS": "aus.1",
 }
+try:
+    from core import LEAGUES as _CORE_LEAGUES
+    for _code, (_, _slug) in _CORE_LEAGUES.items():
+        SLUG_MAP[_code] = _slug
+except Exception:
+    pass
 
 SETTLED_FIELDS = [
     "logged_at_ist", "match_id", "league", "minute", "home", "away",
@@ -34,7 +40,7 @@ def fetch_final_score(item):
         comp = data.get("header", {}).get("competitions", [{}])[0]
         st_name = comp.get("status", {}).get("type", {}).get("name", "")
         if st_name not in ("STATUS_FULL_TIME", "STATUS_FINAL"):
-            return match_id, None  # Not finished in regular time
+            return match_id, None
         scores = {}
         for c in comp.get("competitors", []):
             scores[c.get("homeAway")] = int(c.get("score") or 0)
@@ -58,19 +64,18 @@ def grade_alert(row, ft_h, ft_a):
         outcome = "WIN" if (ft_h + ft_a) > (sc_h + sc_a) else "LOSS"
         return f"Over {sc_h + sc_a + 0.5}", outcome, ("Y" if outcome == "WIN" else "N")
 
-    # Team-based signals: TRAILING_SIEGE, EARLY_PUSH, RED_CARD
+    # Team-based signals: TRAILING_SIEGE, EARLY_PUSH, RED_CARD, CLASS_GAP_HT[S/A/B]
     target = sig_key.split(" -> ", 1)[1].strip() if " -> " in sig_key else ""
     is_home = (target == row["home"])
     my_ft, opp_ft = (ft_h, ft_a) if is_home else (ft_a, ft_h)
-    my_sc = sc_h if is_home else sc_a
+    my_sc, opp_sc = (sc_h, sc_a) if is_home else (sc_a, sc_h)
     scored = "Y" if my_ft > my_sc else "N"
 
-    if sig_type == "TRAILING_SIEGE":
-        # Primary grade: Double Chance (1X / X2)
+    if sig_type == "TRAILING_SIEGE" or (sig_type.startswith("CLASS_GAP_HT") and my_sc < opp_sc):
         outcome = "WIN" if my_ft >= opp_ft else "LOSS"
         return ("1X" if is_home else "X2"), outcome, scored
 
-    # EARLY_PUSH / RED_CARD primary grade: Draw No Bet (DNB)
+    # EARLY_PUSH / RED_CARD / level CLASS_GAP_HT[S/A/B] primary grade: Draw No Bet (DNB)
     if my_ft > opp_ft:
         outcome = "WIN"
     elif my_ft == opp_ft:
@@ -144,7 +149,6 @@ def main():
     if not existing_rows:
         return
 
-    # Summary by signal type
     stats = defaultdict(lambda: {"WIN": 0, "PUSH": 0, "LOSS": 0, "SCORED": 0})
     for r in existing_rows:
         st = r["signal_key"].split(" -> ")[0].strip()
@@ -153,14 +157,14 @@ def main():
             stats[st]["SCORED"] += 1
 
     print("\n=== LIVE SIGNAL PERFORMANCE (PAPER AUDIT) ===")
-    print(f"{'SIGNAL':<16} {'W':<4} {'P':<4} {'L':<4} {'WIN% (ex-P)':<13} {'GOAL AFTER%'}")
-    print("-" * 58)
+    print(f"{'SIGNAL':<18} {'W':<4} {'P':<4} {'L':<4} {'WIN% (ex-P)':<13} {'GOAL AFTER%'}")
+    print("-" * 60)
     for st, d in sorted(stats.items()):
         decided = d["WIN"] + d["LOSS"]
         tot = decided + d["PUSH"]
         win_pct = f"{(d['WIN'] / decided * 100):.1f}%" if decided else "—"
         goal_pct = f"{(d['SCORED'] / tot * 100):.1f}%" if tot else "—"
-        print(f"{st:<16} {d['WIN']:<4} {d['PUSH']:<4} {d['LOSS']:<4} {win_pct:<13} {goal_pct}")
+        print(f"{st:<18} {d['WIN']:<4} {d['PUSH']:<4} {d['L' if False else 'LOSS']:<4} {win_pct:<13} {goal_pct}")
 
 if __name__ == "__main__":
     main()
