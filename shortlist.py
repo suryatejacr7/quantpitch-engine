@@ -50,7 +50,15 @@ def parse_today_board(today_out: str):
     """Parse FULL MATCH BOARD rows (captures [mkt-only] cups, KSA, AUS, etc.)."""
     rows = []
     pat = re.compile(
-        r"^(\d{1,2}\s+[A-Za-z]{3}\s+\d{2}:\d{2})\s+([A-Z0-9]{2,6})\s+(.+?)\s+v\s+(.+?)\s{2,}.*?(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)\s"
+        r"^(\d{1,2}\s+[A-Za-z]{3}\s+\d{2}:\d{2})\s+"        # KO (IST)
+        r"([A-Z0-9]{2,6})\s+"                               # League
+        r"(.+?)\s+v\s+(.+?)\s+"                             # Home v Away
+        r"(?:\d+(?:\.\d+)?-\d+(?:\.\d+)?|[—–-])\s+"         # xG (or —)
+        r"\d{1,3}/\d{1,3}/\d{1,3}\s+"                       # H/D/A % (skip)
+        r"(?:\d{1,3}%|[—–-])\s+"                            # O2.5
+        r"(?:\d{1,3}%|[—–-])\s+"                            # BTTS
+        r"(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)"  # MKT H/D/A
+        r"(?:\s|$)"
     )
     for line in today_out.splitlines():
         m = pat.match(line.strip())
@@ -64,6 +72,7 @@ def parse_today_board(today_out: str):
             "extra": f"MKT H {h} | D {d} | A {a}",
         })
     return rows
+
 
 def upsert_live_watch(new_entries):
     now = datetime.now(IST)
