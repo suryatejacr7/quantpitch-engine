@@ -36,6 +36,9 @@ Cups and extra leagues use the price with general corrections only, and were not
 **Two prices that disagree:** no bet and no place in the likely list when Dafabet and Pinnacle, margins removed, are more than 8 points
 apart. That happened for 2 in 10,000 past prices, so one of them is probably out of date, often after team news.
 
+Cells 2 and 3 (`shortlist.py`, `paper.py today`) take their grade, lowest price and stake from `picks.py`, so all three agree.
+The older card with quarter-Kelly stakes is gone; the `line` and `model` rows stay in the paper record.
+
 ## Stakes and the tier ladder
 Stakes are a share of the current bankroll: main (wins at 60%+ in the ten tested leagues) / small (all other bets).
 Level 1: 3% / 1.5%. Level 2: 4% / 2% after 50 finished picks. Level 3: 5% / 2.5% after 100. Level 4: 7% / 3.5% after 200.
@@ -154,7 +157,7 @@ same prices ahead of kickoff, also for cups ESPN does not carry (Turkish Cup, Em
   Pinnacle's 1X2. BTTS uses Pinnacle's price, or an estimate that never makes a BET. `signals` logs
   the best passing pick of each bet type per match (up to 10 units a day per type), and `report` shows results by
   bet type. Refunds and half wins or losses are settled on the 90-minute score. There is no closing price for BTTS
-  or for goal lines other than 2.5. The card stakes one pick per match and marks the rest "record".
+  or for goal lines other than 2.5.
 - **Radar tags**: fixed rules on live stats, never backtested. Window 30'-75' by match clock.
   DOMINANT_FAVORITE = top 5 rating, at least 0.25 above the opponent, level or 0-1 down, on top in
   shots on target and corners. Needs `ratings_cache.json` (written by `signals`).

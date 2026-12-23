@@ -109,8 +109,11 @@ def test_nightly_logs_once_writes_the_page_and_settles(tmp_path, monkeypatch, ca
     assert paper.read_slate()[0]["f_h"] and paper.read_slate()[0]["event_id"] == "id1"
     paper.settle_row(ledger[0], pd.Series({"hg": 2, "ag": 0, "ch": 1.5, "cd": 4.2, "ca": 7.0}))
     assert ledger[0]["status"] == "won" and ledger[0]["clv"]
-    paper.today(type("A", (), {"bankroll": 3100, "kelly_frac": 0.25})())
-    assert "UPCOMING CARD" not in capsys.readouterr().out.split("How the picks")[-1]      # not mixed into the old card
+    capsys.readouterr()
+    paper.today(type("A", (), {"bankroll": 3100})())
+    out = capsys.readouterr().out           # cell 3 shows the same bet, price and stake
+    assert "(1 BET | 1 LEAN | 1 SKIP)" in out and "Arsenal to win, not below 1.5" in out and "Suggested stake ₹90" in out
+    assert "Kelly" not in out
 
 
 def done(n, pnl=0.5, clv=0.01):
@@ -189,7 +192,7 @@ def test_no_bet_when_the_two_bookmakers_disagree_strongly():
     assert grade == "SKIP" and o["name"] == "Over 3.75 goals" and 0.09 < o["gap"] < 0.10
     page = picks.text([(grade, o, goals(1.76, 2.07), 0)], 3100, [], paper.now())
     assert "disagree by 9 points" in page
-    assert paper.advice(goals(1.76, 2.07))[0] == "SKIP" and "disagree by 9 points" in paper.advice(goals(1.76, 2.07))[1]
+    assert picks.advice(goals(1.76, 2.07))[0] == "SKIP" and "disagree by 9 points" in picks.advice(goals(1.76, 2.07))[1]
     assert picks.choose(goals(1.70, 2.25))[0] == "BET"          # about 5 points apart
     assert picks.likely([goals(1.76, 2.07)], paper.now()) == []
     assert picks.choose(row(odds_h="2.10", odds_d="3.4", odds_a="3.5"))[0] == "SKIP"

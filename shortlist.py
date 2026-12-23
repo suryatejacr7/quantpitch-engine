@@ -50,8 +50,10 @@ def saved_fixtures(hours):
     """Matches in the saved slate (PAPERBOOK_DIR, or this folder) kicking off within `hours`. No credits."""
     import comeback
     import paper
-    rows, start = [], paper.now()
-    for r in paper.read_slate():
+    import picks
+    rows, start, slate = [], paper.now(), paper.read_slate()
+    picks.ready(slate)
+    for r in slate:
         ko = paper.iso(r["kickoff_utc"])
         if not start < ko <= start + timedelta(hours=hours):
             continue
@@ -65,7 +67,7 @@ def saved_fixtures(hours):
             extra += f" | O2.5 {r['odds_o25']} | U2.5 {r['odds_u25']}"
         rows.append({"lg": r["league"], "home": r["home"], "away": r["away"], "h": h, "d": d, "a": a,
                      "header": f"{r['league']} | {ko.astimezone(IST):%d %b %H:%M} IST | {r['home']} v {r['away']}",
-                     "extra": extra, "advice": ": ".join(paper.advice(r)) + f"\n    Lowest prices: {paper.all_five(r)}",
+                     "extra": extra, "advice": ": ".join(picks.advice(r)) + f"\n    Lowest prices: {picks.lowest_prices(r)}",
                      "comeback": comeback.favourite(r)})
     return rows
 
@@ -150,7 +152,7 @@ def main():
     for key, fx in fixtures.items():
         info = classify_tier(fx["h"], fx["d"], fx["a"])
         t = info["tier"]
-        flag = " [DRAW_TRAP -> DNB]" if info["draw_trap"] else ""
+        flag = " [DRAW_TRAP]" if info["draw_trap"] else ""
         meta_line = f" -> Tier {t} | Fav @{info['pre_ml']:.2f} | Opp @{info['opp_ml']:.2f} ({info['odds_ratio']:.2f}x) | Draw @{fx['d']:.2f}{flag}"
         entry_txt = f"{fx['header']}\n{meta_line}\n -> {fx['extra']}"
         if fx.get("advice"):
