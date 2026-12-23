@@ -599,8 +599,9 @@ def advice(r):
     news = " Check team news first: our model disagrees with the market." if "CHECK NEWS" in (r.get("flags") or "") else ""
     in_range = lambda x: MIN_ODDS <= x <= MAX_ODDS
     value = [o for o in tested if in_range(o["price"]) and o["price"] >= o["low"]]
+    tested = [o for o in tested if o["name"] != "Draw"]      # not one of the five: only a clear BET is worth a mention
     near = [o for o in tested if o["price"] and in_range(o["low"]) and o["low"] <= o["price"] * NEAR_PRICE]
-    unpriced = [o for o in tested if not o["price"] and in_range(o["low"]) and o["bet"] in ("Win", "Goals") and o["name"] != "Draw"]
+    unpriced = [o for o in tested if not o["price"] and in_range(o["low"]) and o["bet"] in ("Win", "Goals")]
     if value:
         o = max(value, key=lambda o: o["value"])
         return "BET", (f"{o['name']}. Saved price {o['price']:.2f}, lowest worth taking {o['low']:.2f}. "
@@ -618,17 +619,17 @@ def advice(r):
     return "SKIP", f"every saved price is too low or outside {MIN_ODDS:.2f} to {MAX_ODDS:.2f}. Closest: {o['name']} at {o['price']:.2f}, needs {o['low']:.2f}.{news}"
 
 def all_five(r):
-    """The likeliest side of each bet type in brief: lowest price worth taking, then the saved price."""
+    """Each bet type in brief, likeliest side: lowest price worth taking, then the saved price."""
     out, every = [], options(r)
     for bet in BETS:
         side = [o for o in every if o["bet"] == bet and o["name"] != "Draw" and o["name"] != f"{r['home']} or {r['away']}"]
         if not side:
             out.append(f"{bet}: no fair price")
             continue
-        if bet == "Goals":      # the most even line a bookmaker offers
-            line = min(side, key=lambda o: (not o["price"], abs(o["p"] - 0.5)))["name"].split()[1]
-            side = [o for o in side if o["name"].split()[1] == line]
-        o = max(side, key=lambda o: o["p"])
+        if bet == "Goals" and any(o["price"] for o in side):    # many lines: the one nearest its lowest price
+            o = max(side, key=lambda o: o["price"] / o["low"])
+        else:
+            o = max(side, key=lambda o: o["p"])
         now_at = f"now {o['price']:.2f}" if o["price"] else "no price saved"
         out.append(f"{o['name']} {o['low']:.2f} ({now_at}{'' if o['tested'] else ', our estimate'})")
     return " | ".join(out)

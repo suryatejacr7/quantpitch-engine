@@ -54,7 +54,7 @@ def test_other_bet_types_use_the_same_value_rule():
     assert dnb(1.54)["low"] == 1.54 and dnb(1.54)["value"] > 0.0199 > dnb(1.53)["value"]      # .5 * odds + .25 - 1
     assert paper.advice({**r, "more": more(dnb=(1.60, 2.4))})[1].startswith("Arsenal Draw No Bet.")
     five = paper.all_five({**r, "more": more()})
-    assert "Arsenal or draw 1.36 (now 1.30)" in five and "Under 3 goals" in five
+    assert "Arsenal or draw 1.36 (now 1.30)" in five and "Under 3 goals 1.81 (now 1.80)" in five
 
 
 def test_btts_is_a_bet_only_against_a_pinnacle_price():
@@ -65,6 +65,12 @@ def test_btts_is_a_bet_only_against_a_pinnacle_price():
     event["bookmakers"][1]["markets"][1]["outcomes"][0]["price"] = 2.1
     priced = {**r, "more": json.dumps(paper.parse_more(event))}
     assert paper.advice(priced)[0] == "BET" and paper.advice(priced)[1].startswith("BTTS Yes.")
+
+
+def test_draw_is_only_mentioned_as_a_bet():
+    near = row(odds_h="1.5", odds_a="3.0", odds_d="4.0")       # draw is 2% short, Arsenal and Leeds far off
+    assert "Draw" not in paper.advice(near)[1].replace("Draw No Bet", "")
+    assert paper.advice({**near, "odds_d": "4.2"})[1].startswith("Draw.")
 
 
 def test_whole_and_quarter_goal_lines_return_part_of_the_stake():

@@ -68,6 +68,10 @@ same prices ahead of kickoff, also for cups ESPN does not carry (Turkish Cup, Em
 ## Reading the output
 - **Min odds (+3% EV)**: 3% above the value implied by Pinnacle's margin-free price. It is a price
   threshold, not proof of an edge. DNB and 1X/X2 are thresholds derived from 1X2, not quoted odds.
+- **WHAT TO DO**: one verdict per match over win, Draw No Bet, Double Chance, BTTS and goal lines. BET needs a
+  saved price at least 2% above Pinnacle's fair price, at odds 1.45 to 4.50. Draw No Bet and Double Chance use
+  Pinnacle's 1X2. BTTS uses Pinnacle's price, or an estimate that never makes a BET. `signals` still logs only
+  1X2 and O/U 2.5 picks to the paper ledger.
 - **Radar tags**: fixed rules on live stats, never backtested. Window 30'-75' by match clock.
   DOMINANT_FAVORITE = top 5 rating, at least 0.25 above the opponent, level or 0-1 down, on top in
   shots on target and corners. Needs `ratings_cache.json` (written by `signals`).
