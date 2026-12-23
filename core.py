@@ -35,6 +35,13 @@ EXTRA = {  # no model: live radar + optional Pinnacle price check
     "CIT": ("soccer_italy_coppa_italia", "ita.coppa_italia"),
 }
 LEAGUES = {**CORE, **EXTRA}
+# Pre-match prices only, no model and no live radar. None = The Odds API does not cover it.
+ODDS_ONLY = {"IDN": (None, "idn.1"), "BRA": ("soccer_brazil_campeonato", "bra.1")}
+ODDS_LEAGUES = {**LEAGUES, **ODDS_ONLY}
+# code -> OddsPapi tournament id (read from its /tournaments list, Dec 2026)
+ODDSPAPI = {"E0": 17, "D1": 35, "SP1": 8, "I1": 23, "F1": 34, "E1": 18, "D2": 44, "N1": 37, "P1": 238, "T1": 52,
+            "UCL": 7, "UEL": 679, "SC0": 36, "B1": 38, "JPN": 196, "AUS": 136, "KSA": 955,
+            "EFL": 21, "CDR": 329, "CIT": 328, "IDN": 1015, "BRA": 325}
 # Default odds fetch. The other extra leagues cost credits, so they need an explicit --extra.
 PRIORITY = [*CORE, "UCL", "UEL", "SC0", "B1"]
 # star_board.py only: live scores, no odds and no credits. Never fetched by paper.py.
