@@ -18,6 +18,7 @@ from pathlib import Path
 
 CLONE = Path(__file__).resolve().parent
 ENGINE = "suryatejacr7/quantpitch-engine"
+NOTEBOOK = "https://colab.research.google.com/github/suryatejacr7/quantpitch-engine/blob/main/AI_DAFA.ipynb"
 LEDGER_API = "https://api.github.com/repos/suryatejacr7/quantpitch-ledger"
 VERSION = ".engine_version"     # the commit the Drive folder was last filled from
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -58,6 +59,9 @@ def pull(drive):
         shutil.copy2(CLONE / rel, drive / rel)
     (drive / VERSION).write_text(git("rev-parse", "HEAD") + "\n")
     print(f"[OK] Code is up to date ({len(files)} files, last change {git('log', '-1', '--format=%cd', '--date=format:%d %b %Y')}).")
+    # An old open notebook still runs this, so it can say so itself.
+    print(f"[i] No \"Today's picks\" cell below? This is an old copy of the notebook. Close it and open {NOTEBOOK}")
+    print("    Never save the notebook to GitHub from Colab: an old copy replaces the newest one.")
 
 def _ledger(path, accept="application/vnd.github+json"):
     req = urllib.request.Request(f"{LEDGER_API}/{path}", headers={
