@@ -3,7 +3,8 @@
   python picks.py nightly                     forecast the saved matches, log the picks on paper, write PICKS.md
   python picks.py show --bankroll 3100        print the picks again from the saved list (no odds requests)
 
-BET   a win worth at least its price by the forecast (100%), or another bet type worth 2% more than its price.
+BET   a win worth at least its price by the forecast (100%). Other bet types, and leagues outside the ten the
+      forecast was tested on, must be worth 2% more than their price and get the small stake.
 LEAN  the same, up to 2% short of that. Such wins about broke even in seven seasons, so they get no stake.
 Both kinds are logged in the ledger ("pick" and "lean"), so the results show whether the rule works.
 """
@@ -18,14 +19,17 @@ MIN_PRICE, MAX_PRICE = 1.20, 2.20       # the range the win rule was tested in
 MIN_CHANCE = 0.45
 SLACK = 0.02                            # how far short of BET a LEAN may be
 MAX_BETS = 4                            # stakes a day, best chances first
-STAKE, SMALL_STAKE = 0.02, 0.01         # share of the bankroll: wins at 60% or more, everything else
+STAKE, SMALL_STAKE = 0.02, 0.01         # share of the bankroll: tested wins at 60% or more, everything else
 CUPS = {"EFL", "CDR", "CIT", "KSC", "SSC", "JEC", "TKC", "FAC", "DFB"}
 NAMES = {"E0": "Premier League", "D1": "Bundesliga", "SP1": "La Liga", "I1": "Serie A", "F1": "Ligue 1", "E1": "Championship",
          "D2": "2. Bundesliga", "N1": "Eredivisie", "P1": "Liga Portugal", "T1": "Süper Lig", "UCL": "Champions League",
          "UEL": "Europa League", "SC0": "Scottish Premiership", "B1": "Belgian Pro League", "JPN": "J League",
          "AUS": "A-League", "KSA": "Saudi Pro League", "EFL": "English League Cup", "CDR": "Copa del Rey",
          "CIT": "Coppa Italia", "IDN": "Indonesia Liga 1", "BRA": "Brazil Serie A", "KSC": "Saudi King's Cup",
-         "SSC": "Saudi Super Cup", "JEC": "Emperor Cup", "TKC": "Turkish Cup"}
+         "SSC": "Saudi Super Cup", "JEC": "Emperor Cup", "TKC": "Turkish Cup",
+         "THA": "Thai League 1", "MYS": "Malaysia Super League", "UAE": "UAE Pro League", "AUSW": "A-League Women",
+         "IND": "Indian Super League", "IND2": "I-League", "ACL": "AFC Champions League Elite",
+         "ACL2": "AFC Champions League Two", "ASC": "AFC Asian Cup"}
 
 def fair_price(r):
     """Pinnacle's fair chances for a slate row, or None when it had no price."""
@@ -50,7 +54,7 @@ def bets(r):
     for o in paper.options({**r, "p_h": r["f_h"], "p_d": r["f_d"], "p_a": r["f_a"]}):
         if not o["tested"] or o["name"] == "Draw" or o["selection"] == "12" or o["p"] < MIN_CHANCE:
             continue
-        if o["bet"] == "Win":
+        if o["bet"] == "Win" and r["league"] in CORE:
             o["low"] = math.ceil(100 / o["p"] - 1e-9) / 100
         out.append(o)
     return sorted(out, key=lambda o: paper.BETS.index(o["bet"]))
@@ -78,7 +82,7 @@ def card(slate, at):
         share = 0
         if grade == "BET" and used.get(day, 0) < MAX_BETS:
             used[day] = used.get(day, 0) + 1
-            share = STAKE if o["bet"] == "Win" and o["p"] >= 0.6 else SMALL_STAKE
+            share = STAKE if o["bet"] == "Win" and o["p"] >= 0.6 and r["league"] in CORE else SMALL_STAKE
         out.append((grade, o, r, share))
     return out
 
@@ -90,7 +94,9 @@ def _checks(r, o):
         near = round(line) if line % 1 else int(line)
         what = "returns the stake" if line % 1 == 0 else "wins half" if (line % 1 == 0.75) == (o["selection"] == "O") else "loses half"
         notes.append(f"Exactly {near} goals {what}.")
-    if o["bet"] != "Win":
+    if r["league"] not in CORE:
+        notes.append("Our tests don't cover this competition, so the stake is small.")
+    elif o["bet"] != "Win":
         notes.append("We have no long test of this bet type yet, so the stake is small.")
     if r["league"] in CUPS:
         notes.append("Cup match: big clubs often rest players, so see the line-ups first.")

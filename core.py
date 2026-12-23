@@ -40,13 +40,20 @@ ODDS_ONLY = {"IDN": (None, "idn.1"), "BRA": ("soccer_brazil_campeonato", "bra.1"
              "KSC": (None, "ksa.kings.cup"),    # Saudi King's Cup
              "SSC": (None, None),               # Saudi Super Cup
              "JEC": (None, None),               # Emperor Cup, Japan
-             "TKC": (None, None)}               # Turkish Cup
+             "TKC": (None, None),               # Turkish Cup
+             # Afternoon and evening kickoffs in India. Pinnacle and Dafabet price THA, MYS and UAE (seen Dec 2026).
+             # On 23 Dec Pinnacle had AUSW but Dafabet did not yet; ISL and I-League start on 2 January.
+             "THA": (None, None), "MYS": (None, None), "UAE": (None, None),      # Thailand, Malaysia, Emirates
+             "AUSW": (None, "aus.w.1"), "IND": (None, "ind.1"), "IND2": (None, "ind.2"),
+             "ACL": (None, "afc.champions"), "ACL2": (None, "afc.cup"), "ASC": (None, "afc.asian.cup")}
 ODDS_LEAGUES = {**LEAGUES, **ODDS_ONLY}
 # code -> OddsPapi tournament id (read from its /tournaments list, Dec 2026)
 ODDSPAPI = {"E0": 17, "D1": 35, "SP1": 8, "I1": 23, "F1": 34, "E1": 18, "D2": 44, "N1": 37, "P1": 238, "T1": 52,
             "UCL": 7, "UEL": 679, "SC0": 36, "B1": 38, "JPN": 196, "AUS": 136, "KSA": 955,
             "EFL": 21, "CDR": 329, "CIT": 328, "IDN": 1015, "BRA": 325,
-            "KSC": 2110, "SSC": 2296, "JEC": 323, "TKC": 96}
+            "KSC": 2110, "SSC": 2296, "JEC": 323, "TKC": 96,
+            "THA": 1032, "MYS": 1000, "UAE": 971, "AUSW": 1894, "IND": 1900, "IND2": 848,
+            "ACL": 463, "ACL2": 668, "ASC": 246}
 # Default odds fetch. The other extra leagues cost credits, so they need an explicit --extra.
 PRIORITY = [*CORE, "UCL", "UEL", "SC0", "B1"]
 # Both live boards: live scores, no odds and no credits. Never fetched by paper.py.
@@ -60,7 +67,11 @@ LIVE_LEAGUES = {
     "GRE": "gre.1", "RUS": "rus.1", "DEN": "den.1", "NOR": "nor.1", "SWE": "swe.1",
     "E2": "eng.3", "E3": "eng.4", "SP2": "esp.2", "I2": "ita.2", "F2": "fra.2", "N2": "ned.2",
     "FAC": "eng.fa", "DFB": "ger.dfb_pokal",
+    "AUSW": "aus.w.1", "IND2": "ind.2", "ASC": "afc.asian.cup", "WSL": "eng.w.1",
 }
+# What the replay said about single leagues (Dec 2026). The other board leagues share the overall record.
+STARS_FAILED = {"AUSW"}         # 8 of 28 stars won, an ordinary match lands about 14: never "verified"
+STARS_UNTESTED = {"IND", "IND2", "ACL2", "KSA", "RSA"}      # ESPN has too little minute-by-minute data to replay
 # Chosen on 2019-22 data of E0, E1, D2, N1, P1 only (see backtest.py --tune)
 PARAMS = {"xi": 0.0019, "l2": 1.5, "l2_home": 40.0, "sot": 0.5}
 HERE = Path(__file__).resolve().parent

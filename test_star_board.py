@@ -84,6 +84,14 @@ def test_record_adds_only_alerts_settled_after_the_replay(monkeypatch, tmp_path)
 def test_both_boards_cover_every_live_league_without_odds_calls():
     from core import LEAGUES, LIVE_LEAGUES
     assert dict(live_board.LEAGUES) == LIVE_LEAGUES and set(LEAGUES) < set(LIVE_LEAGUES)
-    assert len(set(LIVE_LEAGUES.values())) == len(LIVE_LEAGUES) == 52
+    assert len(set(LIVE_LEAGUES.values())) == len(LIVE_LEAGUES) == 56
     source = open(live_board.__file__, encoding="utf-8").read().lower()
     assert "odds-api" not in source and "oddspapi" not in source and "odds_api" not in source
+
+
+def test_star_in_a_league_that_failed_its_test_is_never_verified():
+    records = {"OPEN_GAME": (700, 495, 0.64)}
+    side = lambda n: {"name": n, "g": 1, "sot": 4, "red": 0}
+    look = lambda lg: sb.review({"id": "1", "lg": lg, "min": 30, "H": side("A"), "A": side("B")}, "OPEN_GAME -> Over 2.5 Goals", records, True)
+    assert look("E0")["verified"] and look("IND2")["verified"] and not look("AUSW")["verified"]
+    assert any("could not be tested" in c for c in look("IND2")["cons"])
