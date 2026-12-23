@@ -73,7 +73,42 @@ def grade_alert(row, ft_h, ft_a):
         outcome = "LOSS"
     return "DNB", outcome, scored
 
+MEANING = {   # signal family -> (what it means, the bet it is graded on)
+    "CLASS_GAP_HT": ("a strong favourite is level or one behind around half time", "Draw No Bet, or win-or-draw if behind"),
+    "EARLY_PUSH": ("a team is attacking much more in the first 35 minutes but is not ahead", "Draw No Bet on that team"),
+    "OPEN_BTTS": ("both teams are attacking and at least one has not scored", "Both Teams To Score"),
+    "OPEN_GAME": ("lots of shots on target but at most two goals", "one more goal (Over)"),
+    "RED_CARD": ("the other team is a player down and this team is not ahead", "Draw No Bet on this team"),
+    "TRAILING_SIEGE": ("a team is one goal behind but attacking much more", "win or draw for that team"),
+}
+
+def explain(stats):
+    """What each signal means and how far to trust it, in plain words."""
+    try:
+        replay = json.loads((APP / "star_record.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        replay = {"matches": 0, "signals": {}}
+    live = defaultdict(lambda: [0, 0])
+    for name, d in stats.items():
+        live[name.split("[")[0]][0] += d["WIN"] + d["LOSS"]
+        live[name.split("[")[0]][1] += d["WIN"]
+    print(f"\nWhat each signal means. 'Longer test' is the same rule on {replay['matches']:,} finished matches,"
+          "\nso believe that number over a small live one:")
+    for family, (n, won) in sorted(live.items()):
+        what, bet = MEANING.get(family, ("no description yet", "see the alert"))
+        trust = (f"{won} of {n} won live. " if n else "No result live yet. ") + (
+            "Too few to trust." if n < 30 else "Starting to mean something." if n < 100 else "Enough to take seriously.")
+        if family in replay["signals"]:
+            m, w, _ = replay["signals"][family]
+            trust += f" Longer test: {w / m:.0%} of {m}."
+        else:
+            trust += " No longer test."
+        print(f"- {family}: {what}.\n    Bet: {bet}. {trust}")
+    print("\nA high win rate is not profit by itself. The price decides, so only bet at or above the alert's lowest price.")
+
 def main():
+    print("PAST RESULTS of the live board's stars. These are not bets for today:"
+          "\ntoday's matches are in cells 2 and 3, and live bets come from cell 5.\n")
     if not ALERTS_FILE.exists():
         print("No board_alerts.csv found yet. Run live_board.py during live matches first.")
         return
@@ -154,6 +189,8 @@ def main():
         win_pct = f"{(d['WIN'] / decided * 100):.1f}%" if decided else "—"
         goal_pct = f"{(d['SCORED'] / tot * 100):.1f}%" if tot else "—"
         print(f"{st:<18} {d['WIN']:<4} {d['PUSH']:<4} {d['L' if False else 'LOSS']:<4} {win_pct:<13} {goal_pct}")
+    print("W won, P stake returned, L lost. GOAL AFTER% = how often the starred team, or either team, scored again.")
+    explain(stats)
 
 if __name__ == "__main__":
     main()

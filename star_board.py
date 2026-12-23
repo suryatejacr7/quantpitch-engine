@@ -258,7 +258,7 @@ def audit():
         if x:
             print(f"{name:<13} {len(x)} decided | expected {sum(p for p, _ in x) / len(x):.0%}, won {sum(w for _, w in x) / len(x):.0%}")
         else:
-            print(f"{name:<13} no settled alerts yet")
+            print(f"{name:<13} no finished matches yet, check again tomorrow")
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
