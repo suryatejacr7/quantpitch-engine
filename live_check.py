@@ -6,7 +6,8 @@
   python live_check.py record                                    settle and compare your calls with the system's
 
 Bets: home, away, home-dnb, away-dnb, btts, btts-no, home-dc, away-dc, no-draw, draw, over-2.5, under-3 and so on.
-Everything comes from free ESPN data and uses no odds requests. Each check is saved in live_checks.csv, with the price
+A match ESPN does not cover can be typed in on the page: teams, minute, score, red cards and the prices before kickoff.
+Everything else comes from free ESPN data and uses no odds requests. Each check is saved in live_checks.csv, with the price
 you typed, because past live prices can't be bought or found anywhere.
 """
 import argparse
@@ -38,7 +39,10 @@ BET_EDGE, MIN_GAP = 0.05, 0.03      # a BET pays 5% more than fair and beats the
 UNTESTED_EDGE = 0.10                # for leagues that were not in the test
 FAIR_COST = 0.03                    # FAIR reaches down to a price that loses 3% in the long run
 TOO_GOOD = 0.12                     # a gap this big nearly always means news the feed has not shown yet
+EXTREME = 0.93                      # a favourite this strong before kickoff is more often a wrong price than a real one
 ENOUGH = 50                         # decided calls before a record says anything
+TYPED = "typed:"                    # match ids of matches typed in by hand
+OTHER = "OTHER"                     # league of a typed match that is not on the nightly price list
 LOCK = threading.Lock()
 
 # ---------------------------------------------------------------- bets
@@ -81,19 +85,27 @@ def live_matches():
     with ThreadPoolExecutor(max_workers=12) as pool:
         return [m for part in pool.map(live_board.fetch_league, live_board.LEAGUES) for m in part]
 
-def slate_price(m):
-    """Pinnacle's fair price from the nightly list, if this match is on it."""
+def started():
+    """Matches on the nightly price list that kicked off in the last four hours and have a Pinnacle price."""
     folder = os.environ.get("PAPERBOOK_DIR")
     path = os.path.join(folder, "slate.csv") if folder else live_board.APP / "slate.csv"
     try:
         with open(path, newline="", encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
     except OSError:
-        return None
+        return []
     now = datetime.now(timezone.utc)
-    recent = [r for r in rows if r.get("p_h") and "no Pinnacle 1X2" not in (r.get("flags") or "")
+    return [r for r in rows if r.get("p_h") and "no Pinnacle 1X2" not in (r.get("flags") or "")
               and timedelta(0) <= now - datetime.fromisoformat(r["kickoff_utc"]) < timedelta(hours=4)]
-    r = live_board.find_watch_entry(m, recent)
+
+def not_in_feed(live):
+    """Started matches from the price list that ESPN is not showing."""
+    found = [live_board.find_watch_entry(m, started()) for m in live]
+    return [r for r in started() if r not in found]
+
+def slate_price(m):
+    """Pinnacle's fair price from the nightly list, if this match is on it."""
+    r = live_board.find_watch_entry(m, started())
     if not r:
         return None
     over = float(r["p_o25"]) if r.get("p_o25") and "no Pinnacle O2.5" not in r["flags"] else None
@@ -108,12 +120,35 @@ def espn_price(m):
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
+def is_typed(m):
+    return m["id"].startswith(TYPED)
+
+def typed_match(t):
+    """What was typed on the page -> a match like the feed's, without shots."""
+    def number(key, name, most):
+        text = str(t.get(key) or "0").strip()
+        if not text.isdigit() or int(text) > most:
+            raise ValueError(f"{name} must be a whole number from 0 to {most}.")
+        return int(text)
+    names = [" ".join(str(t.get(k) or "").split())[:60] for k in ("home", "away")]
+    if not all(names) or names[0].lower() == names[1].lower():
+        raise ValueError("Type both team names.")
+    minute = str(t.get("minute") or "").strip().upper()
+    if not minute:
+        raise ValueError("Type the minute, or HT at half-time.")
+    minute = 45 if minute == "HT" else number("minute", "The minute", 130)
+    day = datetime.now(live_board.IST) - timedelta(hours=6)     # a match that runs past midnight keeps one id
+    side = lambda i, k: {"name": names[i], "full_name": names[i], "g": number(f"score_{k}", "The score", 15),
+                         "red": number(f"red_{k}", "Red cards", 5), "sh": 0, "sot": 0, "crn": 0}
+    return {"id": f"{TYPED}{day:%Y%m%d}:{names[0].lower()}|{names[1].lower()}", "lg": str(t.get("league") or OTHER)[:8],
+            "min": minute, "clk": f"{minute}'", "H": side(0, "h"), "A": side(1, "a")}
+
 def price_before(m, typed=None):
     """-> ([home, draw, away, goal line, over], where it came from) or (None, '')."""
     if typed:
         p = devig(typed)
         return ([*(float(v) for v in p), None, None], "you") if p is not None else (None, "")
-    for source, name in ((slate_price, "Pinnacle"), (espn_price, "ESPN")):
+    for source, name in ((slate_price, "Pinnacle"), *([] if is_typed(m) else [(espn_price, "ESPN")])):
         p = source(m)
         if p:
             return p, name
@@ -125,8 +160,8 @@ def chances(m, pre, model, shots=None):
     side = lambda s: {k: np.array([float(m[s][k])]) for k in ("g", "red", "sh", "sot", "crn")}
     if shots is None:
         shots = has_shots(m)
-    line, over = pre[3], pre[4]
-    rate_h, rate_a = live_model.rates(pre[0], pre[2], over, 2.5 if line is None else line)
+    line, over = (2.5, live_model.usual_over(*pre[:3])) if pre[4] is None else (pre[3], pre[4])
+    rate_h, rate_a = live_model.rates(pre[0], pre[2], over, line)
     grid, h, a = live_model.finals(model, [m["min"]], rate_h, rate_a, side("H"), side("A"), shots)
     out = {}
     for bet in menu(m["H"]["g"] + m["A"]["g"]):
@@ -190,16 +225,21 @@ def judge(m, bet, price, pre, model):
     c, need = fair[bet], lowest(fair[bet], tested)
     warnings = []
     if not has_shots(m):
-        warnings.append("ESPN shows no shots for this match, so the answer uses the score, cards and time only.")
+        warnings.append(f"{'A typed match has no shots' if is_typed(m) else 'ESPN shows no shots for this match'}, "
+                        "so the answer uses the score, cards and time only.")
     if not tested:
-        warnings.append("This league was not in the test, so a BET needs a better price here.")
+        warnings.append(f"This league was not in the test, so trust the chance less. A BET must pay {UNTESTED_EDGE:.0%} more than fair here, not {BET_EDGE:.0%}.")
+    if max(pre[:3]) > EXTREME:
+        warnings.append(f"The price before kickoff made one team {max(pre[:3]):.0%} to win. That is rare and may be a mistake in the list. "
+                        "Check it, and type the right prices if it is wrong.")
     if c > 0.995:
         return {"system": "NO ANSWER", "reason": "This bet is already won or nearly certain on the score we have. Check the score on your screen.", "warnings": warnings}
     reason, gap = why(m, bet, c, price, w / (w + l)), c - 1 / price
     if gap > TOO_GOOD:
         system = "SKIP"
-        reason = (f"{price:.2f} is far too good for a {c:.0%} chance. The bookmaker probably knows something our feed does not show yet, "
-                  "such as a goal, a red card or an injury. Check the screen and the price, then run it again.")
+        reason = (f"{price:.2f} is far too good for a {c:.0%} chance. The bookmaker probably knows something "
+                  f"{'we were not told' if is_typed(m) else 'our feed does not show yet'}, such as a goal, a red card or an injury. "
+                  "Check the screen and what you typed, then run it again.")
     elif need and price >= need:
         system = "BET"
     elif c * price >= 1 - FAIR_COST:
@@ -229,24 +269,27 @@ def write_log(rows):
         w.writerows(rows)
     tmp.replace(LOG)
 
-def check(match_id, league, bet, price, me, note="", typed=None, model=None):
-    """One full check: fetch, judge, save. me is 'BET' or 'PASS'."""
+def check(match_id, league, bet, price, me, note="", typed=None, manual=None):
+    """One full check: fetch, judge, save. me is 'BET' or 'PASS'. manual: a match typed in by hand instead of the feed's."""
     price = float(price)
     if not 1.01 <= price <= 100:
         raise ValueError("The price must be a decimal price such as 1.85.")
     if me not in ("BET", "PASS"):
         raise ValueError("Pick your own call first: bet or pass.")
-    if league not in LIVE_LEAGUES:
+    if manual is not None:
+        m = typed_match(manual)
+    elif league not in LIVE_LEAGUES:
         raise ValueError(f"Unknown league: {league}")
-    m = next((x for x in live_board.fetch_league((league, LIVE_LEAGUES[league])) if x["id"] == str(match_id)), None)
+    else:
+        m = next((x for x in live_board.fetch_league((league, LIVE_LEAGUES[league])) if x["id"] == str(match_id)), None)
     if not m:
         raise ValueError("This match is not live on ESPN right now. Refresh the list.")
     bet_name(bet, "", "")           # refuses an unknown bet
     pre, source = price_before(m, typed)
-    r = judge(m, bet, price, pre, model or live_model.load())
+    r = judge(m, bet, price, pre, live_model.load())
     H, A = m["H"], m["A"]
     now = datetime.now(live_board.IST)
-    row = {"id": f"{now:%y%m%d%H%M%S%f}", "at_ist": f"{now:%Y-%m-%d %H:%M:%S}", "match_id": m["id"], "league": league,
+    row = {"id": f"{now:%y%m%d%H%M%S%f}", "at_ist": f"{now:%Y-%m-%d %H:%M:%S}", "match_id": m["id"], "league": m["lg"],
            "home": H["name"], "away": A["name"], "minute": m["min"], "score_h": H["g"], "score_a": A["g"],
            **{f"{k}_{s.lower()}": m[s][k] for k in ("red", "sh", "sot", "crn") for s in ("H", "A")},
            "pre_from": source, **({f"pre_{k}": round(v, 4) for k, v in zip("hda", pre)} if pre else {}),
@@ -255,7 +298,7 @@ def check(match_id, league, bet, price, me, note="", typed=None, model=None):
     with LOCK:
         write_log([*read_log(), row])
     return {**r, "id": row["id"], "me": me, "bet": bet_name(bet, H["name"], A["name"]), "price": price, "pre_from": source,
-            "match": f"{H['name']} {H['g']}-{A['g']} {A['name']}", "clock": m["clk"],
+            "match": f"{H['name']} {H['g']}-{A['g']} {A['name']}", "clock": m["clk"], "typed": is_typed(m),
             "shots": f"Shots {H['sh']}-{A['sh']}, on target {H['sot']}-{A['sot']}" if has_shots(m) else ""}
 
 def save_stake(check_id, stake):
@@ -270,9 +313,30 @@ def save_stake(check_id, stake):
         row["stake"] = f"{stake:g}"
         write_log(rows)
 
+def grade(r, h, a):
+    r["ft"], r["result"] = f"{h}-{a}", f"{float(outcome(r['bet'], h, a)) + 0.0:g}"
+
+def save_final(match_id, h, a):
+    """Final score of a typed match. Typing it again corrects it."""
+    if not all(str(v).strip().isdigit() and int(v) <= 30 for v in (h, a)):
+        raise ValueError("Type both final scores as whole numbers.")
+    with LOCK:
+        rows = read_log()
+        mine = [r for r in rows if r["match_id"] == match_id and match_id.startswith(TYPED)]
+        if not mine:
+            raise ValueError("That typed match is not in the log.")
+        for r in mine:
+            grade(r, int(h), int(a))
+        write_log(rows)
+
+def unfinished(rows):
+    """Typed matches still waiting for a final score, newest first."""
+    return [{"id": i, "home": r["home"], "away": r["away"], "day": r["at_ist"][:10]} for i, r in
+            reversed({r["match_id"]: r for r in rows if r["match_id"].startswith(TYPED) and not r["result"]}.items())]
+
 def settle():
-    """Fill in the final score and result of every finished match. Returns all rows."""
-    todo = {(r["match_id"], r["league"]) for r in read_log() if not r["result"]}
+    """Fill in the final score and result of every finished match in the feed. Returns all rows."""
+    todo = {(r["match_id"], r["league"]) for r in read_log() if not r["result"] and not r["match_id"].startswith(TYPED)}
     if todo:
         with ThreadPoolExecutor(max_workers=8) as pool:
             scores = dict(pool.map(fetch_final_score, todo))
@@ -281,7 +345,7 @@ def settle():
             for r in rows:
                 ft = scores.get(r["match_id"])
                 if ft and not r["result"]:
-                    r["ft"], r["result"] = f"{ft[0]}-{ft[1]}", f"{float(outcome(r['bet'], *ft)):g}"
+                    grade(r, *ft)
             write_log(rows)
     return read_log()
 
@@ -341,22 +405,37 @@ def record_lines(c):
     return out
 
 # ---------------------------------------------------------------- page and commands
+def bets_on(home, away, goals):
+    return [[b, bet_name(b, home, away)] for b in menu(goals)]
+
 def answer(path, body):
     if path == "/matches":
         rows = sorted(live_matches(), key=lambda m: (m["lg"], m["H"]["name"]))
         return {"failed": len(live_board.FAILED), "leagues": len(live_board.LEAGUES), "matches": [
             {"id": m["id"], "league": m["lg"], "label": f"{m['clk']} {m['H']['name']} {m['H']['g']}-{m['A']['g']} {m['A']['name']} ({m['lg']})",
-             "bets": [[b, bet_name(b, m["H"]["name"], m["A"]["name"])] for b in menu(m["H"]["g"] + m["A"]["g"])]} for m in rows]}
+             "bets": bets_on(m["H"]["name"], m["A"]["name"], m["H"]["g"] + m["A"]["g"])} for m in rows], "listed": [
+            {"league": r["league"], "home": r["home"], "away": r["away"], "label": f"{r['home']} v {r['away']} ({r['league']})",
+             "pre": [f"{1 / max(float(r[k]), 0.001):.2f}" for k in ("p_h", "p_d", "p_a")]} for r in not_in_feed(rows)]}
+    if path == "/bets":
+        m = typed_match({**body, "minute": "45", "home": body.get("home") or "Home", "away": body.get("away") or "Away"})
+        return {"bets": bets_on(m["H"]["name"], m["A"]["name"], m["H"]["g"] + m["A"]["g"])}
     if path == "/check":
         typed = [float(v) for v in body.get("pre") or [] if str(v).strip()]
         if typed and (len(typed) != 3 or min(typed) <= 1):
             raise ValueError("Type all three prices from before kickoff: home, draw, away.")
-        return check(body["match"], body["league"], body["bet"], body["price"], body.get("me"), body.get("note") or "", typed or None)
+        if typed and not 0.97 < sum(1 / v for v in typed) < 1.25:
+            raise ValueError("Those three prices don't fit together. Check the prices from before kickoff: home, draw, away.")
+        return check(body.get("match"), body.get("league"), body["bet"], body["price"], body.get("me"), body.get("note") or "",
+                     typed or None, body.get("manual"))
+    if path == "/final":
+        save_final(body["id"], body["home"], body["away"])
+        return {"saved": True}
     if path == "/stake":
         save_stake(body["id"], body["stake"])
         return {"saved": True}
     if path == "/record":
-        return {"lines": record_lines(compare(settle()))}
+        rows = settle()
+        return {"lines": record_lines(compare(rows)), "unfinished": unfinished(rows)}
     return None
 
 class Handler(BaseHTTPRequestHandler):

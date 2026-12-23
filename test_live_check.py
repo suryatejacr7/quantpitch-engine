@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
@@ -118,7 +119,6 @@ def test_gut_score_needs_enough_bets_and_more_than_luck():
 
 def test_typed_price_and_nightly_list(monkeypatch, tmp_path):
     assert lc.price_before(match(), [2.4, 3.3, 3.1])[1] == "you"
-    from datetime import datetime, timedelta, timezone
     monkeypatch.setenv("PAPERBOOK_DIR", str(tmp_path))
     kick = lambda h: (datetime.now(timezone.utc) - timedelta(hours=h)).isoformat()
     head = "kickoff_utc,league,home,away,p_h,p_d,p_a,p_o25,flags\n"
@@ -154,3 +154,66 @@ def test_match_replay_counts_goals_cards_and_shots():
     at = lambda minute: s[list(lt.MINUTES).index(minute)].tolist()
     assert at(5) == [[0] * 5, [0] * 5]
     assert at(45) == [[1, 0, 2, 1, 0], [1, 0, 2, 1, 0]] and at(70)[1][1] == 1
+
+
+HAND = {"home": "Uthai Thani", "away": "Buriram", "minute": "60", "score_h": "0", "score_a": "1", "red_h": "", "red_a": "0"}
+
+
+def test_typed_match_is_checked_with_the_bigger_margin(live, monkeypatch):
+    monkeypatch.setattr(live_board, "fetch_league", lambda item: pytest.fail("a typed match must not ask the feed"))
+    r = lc.answer("/check", {"manual": HAND, "bet": "away-dnb", "price": "1.30", "me": "BET", "pre": []})
+    assert r["typed"] and r["match"] == "Uthai Thani 0-1 Buriram" and r["lowest"] == lc.lowest(r["chance"], tested=False)
+    assert "no shots" in r["warnings"][0] and "10% more" in r["warnings"][1]
+    assert lc.read_log()[0]["league"] == "OTHER"
+    assert lc.typed_match({**HAND, "minute": "ht"})["min"] == 45
+    for bad in ({"minute": ""}, {"minute": "6x"}, {"home": " "}, {"away": "uthai thani"}, {"score_a": "-1"}, {"red_h": "9"}):
+        with pytest.raises(ValueError):
+            lc.typed_match({**HAND, **bad})
+    with pytest.raises(ValueError):         # prices that can't belong to one match
+        lc.answer("/check", {"manual": HAND, "bet": "away", "price": "1.3", "me": "BET", "pre": ["1.2", "1.3", "1.5"]})
+
+
+def test_typed_match_waits_for_a_typed_final_score(live):
+    live["ft"] = (0, 0)
+    for minute in ("50", "60"):
+        lc.check(None, None, "away-dnb", 1.3, "BET", manual={**HAND, "minute": minute})
+    lc.check("7", "E0", "home", 2, "PASS")
+    rows = lc.settle()
+    assert [r["result"] for r in rows] == ["", "", "-1"]        # the feed settles only its own match
+    waiting = lc.unfinished(rows)
+    assert [w["away"] for w in waiting] == ["Buriram"]
+    lc.save_final(waiting[0]["id"], "1", "1")
+    assert lc.read_log()[0]["result"] == "0"
+    lc.save_final(waiting[0]["id"], "1", "2")                   # typing it again corrects it
+    assert lc.read_log()[1]["ft"] == "1-2" and not lc.unfinished(lc.read_log())
+    assert lc.compare(lc.read_log())["you"]["won"] == 1
+    for bad in ((waiting[0]["id"], "", "1"), ("7", "1", "1"), (waiting[0]["id"], "1", "x")):
+        with pytest.raises(ValueError):
+            lc.save_final(*bad)
+
+
+def test_started_matches_missing_from_the_feed_come_from_the_price_list(monkeypatch, tmp_path, live):
+    monkeypatch.undo()
+    monkeypatch.setenv("PAPERBOOK_DIR", str(tmp_path))
+    monkeypatch.setattr(lc, "live_matches", lambda: [match()])
+    kick = lambda h: (datetime.now(timezone.utc) - timedelta(hours=h)).isoformat()
+    (tmp_path / "slate.csv").write_text("kickoff_utc,league,home,away,p_h,p_d,p_a,p_o25,flags\n"
+        f"{kick(1)},E0,Lions,Bears,0.5,0.3,0.2,0.6,\n{kick(1)},THA,Uthai Thani FC,Buriram United,0.16,0.2,0.64,0.6,\n"
+        f"{kick(-1)},THA,Pattani FC,Chonburi FC,0.3,0.3,0.4,0.5,\n{kick(1)},TKC,Sivasspor,Samsunspor,0.01,0.02,0.97,,\n")
+    listed = lc.answer("/matches", {})["listed"]
+    assert [x["league"] for x in listed] == ["THA", "TKC"] and listed[0]["pre"] == ["6.25", "5.00", "1.56"]
+    m = lc.typed_match({**HAND, **{k: listed[0][k] for k in ("home", "away", "league")}})
+    assert lc.price_before(m) == ([0.16, 0.2, 0.64, 2.5, 0.6], "Pinnacle")
+    assert lc.price_before(lc.typed_match(HAND)) == (None, "")
+    odd = lc.typed_match({**HAND, **{k: listed[1][k] for k in ("home", "away", "league")}})
+    assert "may be a mistake" in lc.judge(odd, "away", 1.5, lc.price_before(odd)[0], MODEL)["warnings"][-1]
+
+
+def test_typed_win_prices_still_get_a_sensible_goal_count():
+    assert 0.5 < lm.usual_over(0.40, 0.27, 0.33) < 0.6 and lm.usual_over(0.80, 0.13, 0.07) > 0.6
+    assert abs(chance("btts", pre=[0.40, 0.27, 0.33, None, None]) - chance("btts")) < 0.03
+
+
+def test_bets_follow_the_typed_score():
+    names = dict(lc.answer("/bets", {**HAND, "home": ""})["bets"])
+    assert names["home"] == "Home to win" and "over-1.5" in names and "over-0.5" not in names
