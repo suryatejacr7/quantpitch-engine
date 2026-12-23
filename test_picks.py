@@ -112,7 +112,7 @@ def test_nightly_logs_once_writes_the_page_and_settles(tmp_path, monkeypatch, ca
     capsys.readouterr()
     paper.today(type("A", (), {"bankroll": 3100})())
     out = capsys.readouterr().out           # cell 3 shows the same bet, price and stake
-    assert "(1 BET | 2 LIKELY | 0 SKIP)" in out and "Arsenal to win, not below 1.5" in out and "Suggested stake ₹90" in out
+    assert "(1 BET | 2 LIKELY | 0 LIVE | 0 SKIP)" in out and "Arsenal to win, not below 1.5" in out and "Suggested stake ₹90" in out
     assert "Kelly" not in out
 
 
@@ -161,10 +161,8 @@ def test_kickoff_groups_in_india_time():
 def test_leg_is_the_likeliest_bet_without_a_poor_price():
     name = lambda **x: (lambda o: o and o["name"])(picks.leg(row(home="A", **x)))
     dc = '{"book":{"dc":[%s,1.2,2.4]}}'
-    assert name(more=dc % 1.21) == "A or draw" and name(more=dc % 1.10) == "A to win"       # only a win may be under 1.20
+    assert name(more=dc % 1.17) == "A or draw" and name(more=dc % 1.16) == "A to win"       # nothing under 1.17
     assert name(odds_h="1.49") == "A to win" and name(odds_h="1.40") is None                 # 0.65 x 1.40 is under 0.96
-    strong = {"p_h": "0.88", "p_d": "0.08", "p_a": "0.04", "f_h": "0.88", "f_d": "0.08", "f_a": "0.04", "odds_d": "9", "odds_a": "17"}
-    assert name(odds_h="1.12", **strong) == "A to win" and name(odds_h="1.09", **strong) is None
     goals = '{"book":{"ou":{"3":[1.25,3.8]}},"fair":{"ou":{"3":[0.8,0.2]}}}'
     assert name(more=goals) == "A to win" and name(odds_h="1.40", more=goals) == "Over 3 goals"
 
@@ -186,10 +184,23 @@ def test_tickets_have_three_legs_at_most_and_one_block_for_each_group():
     assert "Early 26 Dec, single at 1.55" in message and "Mid 26 Dec, double at 2.27" in message
 
 
+def test_favourites_under_1_17_wait_on_the_live_list():
+    strong = {"p_h": "0.85", "p_d": "0.1", "p_a": "0.05", "f_h": "0.85", "f_d": "0.1", "f_a": "0.05", "odds_d": "7.5", "odds_a": "15"}
+    r = row(odds_h="1.16", more='{"book":{"ou":{"3":[1.25,3.8]}},"fair":{"ou":{"3":[0.8,0.2]}}}', **strong)
+    assert picks.leg(r) is None and picks.leg(row(odds_h="1.17", **strong))["name"] == "Arsenal to win"
+    p = picks.live_prices(r)
+    assert p["team"] == "Arsenal" and picks.LEG_PRICE <= p["safe"] < p["behind"] and 1.17 < p["level"] < p["half"] < p["behind"]
+    away = {**row(odds_h="15", odds_d="7.5", odds_a="1.16"), **{a: strong[b] for a, b in (("p_h", "p_a"), ("p_d", "p_d"), ("p_a", "p_h"))}}
+    assert picks.live_prices(away)["team"] == "Leeds" and picks.live_prices(row(odds_h="1.17", **strong)) is None
+    page = picks.text(picks.card([r], paper.now()), 3100, [], paper.now())
+    assert "Keep for live: favourites under 1.17 (1)" in page and "Leave these" not in page and "watch at half-time" not in page
+    assert picks.advice(r)[0] == "LIVE"
+
+
 def test_a_leg_may_drop_a_little_before_it_is_left_out():
     o = picks.leg(row())
     assert picks.still_fine(o) == 1.45                         # 0.65 x 1.45 is just over 0.94
-    dnb = next(o for o in picks.options(row(more='{"book":{"dnb":[1.24,4]}}')) if o["bet"] == "Draw No Bet")
+    dnb = next(o for o in picks.options(row(more='{"book":{"dnb":[1.30,4]}}', f_h="0.6", f_d="0.2", f_a="0.2")) if o["bet"] == "Draw No Bet")
     assert 0.2 + 0.8 * dnb["p"] * picks.still_fine(dnb) == pytest.approx(0.94, abs=0.006)
 
 
@@ -219,8 +230,8 @@ def test_no_bet_when_the_two_bookmakers_disagree_strongly():
     grade, o = picks.choose(goals(1.76, 2.07))
     assert grade == "SKIP" and o["name"] == "Over 3.75 goals" and 0.09 < o["gap"] < 0.10
     page = picks.text([(grade, o, goals(1.76, 2.07), 0)], 3100, [], paper.now())
-    assert "disagree by 9 points" in page
-    assert picks.advice(goals(1.76, 2.07))[0] == "SKIP" and "disagree by 9 points" in picks.advice(goals(1.76, 2.07))[1]
+    assert "Keep for live" in page and "disagree on another bet" in page
+    assert "disagree by 9 points" in picks.why_not(o)
     assert picks.choose(goals(1.70, 2.25))[0] == "BET"          # about 5 points apart
     assert picks.likely([goals(1.76, 2.07)], paper.now()) == []
     assert picks.choose(row(odds_h="2.10", odds_d="3.4", odds_a="3.5"))[0] == "SKIP"
