@@ -37,6 +37,18 @@ EXTRA = {  # no model: live radar + optional Pinnacle price check
 LEAGUES = {**CORE, **EXTRA}
 # Default odds fetch. The other extra leagues cost credits, so they need an explicit --extra.
 PRIORITY = [*CORE, "UCL", "UEL", "SC0", "B1"]
+# star_board.py only: live scores, no odds and no credits. Never fetched by paper.py.
+# Each was checked to publish shot stats (Dec 2026); a league without them can never give a star.
+LIVE_LEAGUES = {
+    **{code: slug for code, (_, slug) in LEAGUES.items()},
+    "KSC": "ksa.kings.cup", "UECL": "uefa.europa.conf", "ACL": "afc.champions", "ACL2": "afc.cup",
+    "BRA": "bra.1", "BRA2": "bra.2", "BRC": "bra.copa_do_brazil", "ARG": "arg.1", "MEX": "mex.1", "MLS": "usa.1",
+    "LIB": "conmebol.libertadores", "SUD": "conmebol.sudamericana", "COL": "col.1", "CHI": "chi.1",
+    "PER": "per.1", "ECU": "ecu.1", "IND": "ind.1", "CHN": "chn.1", "RSA": "rsa.1",
+    "GRE": "gre.1", "RUS": "rus.1", "DEN": "den.1", "NOR": "nor.1", "SWE": "swe.1",
+    "E2": "eng.3", "E3": "eng.4", "SP2": "esp.2", "I2": "ita.2", "F2": "fra.2", "N2": "ned.2",
+    "FAC": "eng.fa", "DFB": "ger.dfb_pokal",
+}
 # Chosen on 2019-22 data of E0, E1, D2, N1, P1 only (see backtest.py --tune)
 PARAMS = {"xi": 0.0019, "l2": 1.5, "l2_home": 40.0, "sot": 0.5}
 HERE = Path(__file__).resolve().parent

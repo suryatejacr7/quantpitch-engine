@@ -18,6 +18,7 @@ CSV_FIELDS = [
 
 from core import LEAGUES as _CORE_LEAGUES
 LEAGUES = [(code, slug) for code, (_, slug) in _CORE_LEAGUES.items()]
+FAILED = set()   # leagues the last scan could not reach
 
 _STOP_TOKENS = {
     "fc", "cf", "sc", "ac", "as", "afc", "sv", "kv", "kfco", "ssc", "acf",
@@ -71,6 +72,7 @@ def fetch_league(item):
         with urllib.request.urlopen(req, timeout=6) as r:
             data = json.loads(r.read().decode("utf-8"))
     except Exception:
+        FAILED.add(code)
         return []
 
     out = []
@@ -250,6 +252,7 @@ def log_new_alerts(rows):
 def scan_once():
     t0 = time.time()
     watch_entries = load_live_watch()
+    FAILED.clear()
     with ThreadPoolExecutor(max_workers=12) as ex:
         rows = [m for sub in ex.map(fetch_league, LEAGUES) for m in sub]
 
@@ -262,7 +265,7 @@ def scan_once():
     print(f"\n=== LIVE PRESSURE BOARD ({now} | {len(rows)} live | {len(watch_entries)} watched | {time.time()-t0:.1f}s) ===")
     if not rows:
         print(f"No live matches across the {len(LEAGUES)} tracked leagues right now.")
-        return
+        return rows
 
     print(f"{'LG':<4} {'MIN':<4} {'MATCH':<34} {'SCR':<5} {'SoT':<7} {'SH':<7} {'CRN':<7} {'PRESS':<11}")
     print("-" * 86)
@@ -282,6 +285,7 @@ def scan_once():
     added = log_new_alerts(rows)
     if added:
         print(f"\n[Logged {added} new alert(s) -> {LOG_FILE.name}]")
+    return rows
 
 if __name__ == "__main__":
     if "--watch" in sys.argv:

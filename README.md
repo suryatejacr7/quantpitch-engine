@@ -41,6 +41,35 @@ Colab:
     python paper.py log-live                     # lists alerts and prompts
     python paper.py log-live --id 3 --odds 1.85 --market dnb --score 0-1
 
+## Live board with phone alerts
+    python star_board.py --watch 60              # live board + verified section + notifications
+    python star_board.py --watch 60 --verified-only
+    python star_board.py --test                  # test notification
+    python star_board.py --check-leagues         # which leagues publish live stats
+
+Free: it reads ESPN and never calls The Odds API. `live_board.py` still runs on its own, unchanged.
+
+Phone alerts: install the ntfy app, subscribe to a long made-up topic name, and set the same name as
+`NTFY_TOPIC` (`setx NTFY_TOPIC "your-name"` on Windows, then open a new window). Anyone who knows the
+name can read the alerts, so do not put it in this repository.
+
+In Colab, save the name as a secret called `NTFY_TOPIC` and run this in place of the live board cell.
+Alerts stop when Colab disconnects, so keep the tab open:
+
+    import os
+    from google.colab import userdata
+    os.environ["NTFY_TOPIC"] = userdata.get("NTFY_TOPIC")
+    !python3 -u /content/drive/MyDrive/AI_DAFA/star_board.py --test
+    !python3 -u /content/drive/MyDrive/AI_DAFA/star_board.py --watch 60
+
+A star is *verified* when its estimated chance is at least 70% and it is still on at the next scan with
+the same score. The estimate comes from `star_record.json`: 1,951 matches (Oct to Dec 2026) replayed
+minute by minute with `replay.py`. With the record learnt before 22 Nov only, verified stars from then on
+won 91 of 111 (82%). All 111 were `OPEN_GAME` (one more goal), which an ordinary match lands about 75% of
+the time from the same minutes. The 70% limit was chosen with those same matches in view, so expect a
+little less. Live odds were not available, so none of this shows a profit: only bet at or above the
+minimum odds shown.
+
 ## Reading the output
 - **Min odds (+3% EV)**: 3% above the value implied by Pinnacle's margin-free price. It is a price
   threshold, not proof of an edge. DNB and 1X/X2 are thresholds derived from 1X2, not quoted odds.
