@@ -61,6 +61,21 @@ Shots add very little once the score is known: twice the usual shots means about
 Your own call is asked before the answer is shown. `live_checks.csv` on Drive keeps both, and the price you typed, so the
 two can be compared by win rate and profit, skipped bets included. No past live prices exist, so **profit is not tested**.
 
+## Most likely to win
+A separate list: up to five bets with the best chance (60%+) at 1.20 or higher, whatever the price is worth, plus the best same-day double.
+Prices are marked good, fair (worth 96% of a break-even price or more) or poor. Logged as `likely`, apart from `pick` and `lean`;
+leagues without a free score feed are shown but not logged. Past seasons (2019-26, Bet365 win prices; Double Chance and Draw No Bet
+prices worked out from them):
+
+| | Bets | Won | Profit |
+|---|---|---|---|
+| Top five a day, any price | 7,211 | 72% | -3.3% (±1.2) |
+| Top five a day, good or fair price | 4,709 | 74% | -2.0% (±1.6) |
+| Doubles of the top two, good or fair | 1,119 | 57% | -3.8% (±4.7) |
+| Trebles of the top three, good or fair | 886 | 42% | -5.2% (±7.0) |
+
+No stake printed is above ₹300.
+
 ## Leagues
 - Core (modelled): E0 D1 SP1 I1 F1 E1 D2 N1 P1 T1
 - Extra (no model; radar and Pinnacle price check): UCL UEL SC0 B1 JPN AUS KSA EFL CDR CIT
