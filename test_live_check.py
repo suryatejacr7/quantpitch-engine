@@ -192,21 +192,70 @@ def test_typed_match_waits_for_a_typed_final_score(live):
             lc.save_final(*bad)
 
 
-def test_started_matches_missing_from_the_feed_come_from_the_price_list(monkeypatch, tmp_path, live):
-    monkeypatch.undo()
+@pytest.fixture
+def price_list(monkeypatch, tmp_path):
+    """A nightly price list, a folder for saved matches and one match in the feed."""
     monkeypatch.setenv("PAPERBOOK_DIR", str(tmp_path))
+    monkeypatch.setattr(lc, "KEPT", tmp_path / "live_typed.json")
     monkeypatch.setattr(lc, "live_matches", lambda: [match()])
     kick = lambda h: (datetime.now(timezone.utc) - timedelta(hours=h)).isoformat()
     (tmp_path / "slate.csv").write_text("kickoff_utc,league,home,away,p_h,p_d,p_a,p_o25,flags\n"
         f"{kick(1)},E0,Lions,Bears,0.5,0.3,0.2,0.6,\n{kick(1)},THA,Uthai Thani FC,Buriram United,0.16,0.2,0.64,0.6,\n"
-        f"{kick(-1)},THA,Pattani FC,Chonburi FC,0.3,0.3,0.4,0.5,\n{kick(1)},TKC,Sivasspor,Samsunspor,0.01,0.02,0.97,,\n")
-    listed = lc.answer("/matches", {})["listed"]
-    assert [x["league"] for x in listed] == ["THA", "TKC"] and listed[0]["pre"] == ["6.25", "5.00", "1.56"]
-    m = lc.typed_match({**HAND, **{k: listed[0][k] for k in ("home", "away", "league")}})
+        f"{kick(-1)},THA,Pattani FC,Chonburi FC,0.3,0.3,0.4,0.5,\n{kick(-2)},E0,Tigers,Wolves,0.3,0.3,0.4,0.5,\n"
+        f"{kick(-20)},THA,Later,Match,0.3,0.3,0.4,0.5,\n{kick(2)},TKC,Sivasspor,Samsunspor,0.01,0.02,0.97,,\n")
+    return tmp_path
+
+
+def test_matches_without_live_scores_come_from_the_price_list(price_list):
+    listed = lc.answer("/matches", {})["listed"]        # not the feed's own match, one it will bring at kickoff, or tomorrow's
+    assert [x["home"] for x in listed] == ["Sivasspor", "Uthai Thani FC", "Pattani FC"] and listed[1]["pre"] == ["6.25", "5.00", "1.56"]
+    m = lc.typed_match({**HAND, **{k: listed[1][k] for k in ("home", "away", "league")}})
     assert lc.price_before(m) == ([0.16, 0.2, 0.64, 2.5, 0.6], "Pinnacle")
     assert lc.price_before(lc.typed_match(HAND)) == (None, "")
-    odd = lc.typed_match({**HAND, **{k: listed[1][k] for k in ("home", "away", "league")}})
+    odd = lc.typed_match({**HAND, **{k: listed[0][k] for k in ("home", "away", "league")}})
     assert "team news" in lc.judge(odd, "away", 1.5, lc.price_before(odd)[0], MODEL)["warnings"][-1]
+
+
+def test_missing_price_list_is_downloaded_or_explained(price_list, monkeypatch):
+    path = price_list / "slate.csv"
+    body = path.read_bytes()
+    monkeypatch.setattr(lc.sync, "_ledger", lambda *a: pytest.fail("a new copy must not be downloaded again"))
+    assert lc.refresh_list() == ""
+    path.unlink()
+    monkeypatch.setattr(lc.sync, "_ledger", lambda *a: body)
+    assert lc.refresh_list() == "" and path.read_bytes() == body
+    def fails(*a):
+        raise SystemExit("GITHUB_PAT is missing")
+    monkeypatch.setattr(lc.sync, "_ledger", fails)
+    lc.os.utime(path, (0, 0))
+    assert lc.refresh_list() == "" and path.exists()        # an old copy is better than none
+    path.unlink()
+    assert "GITHUB_PAT is missing" in lc.answer("/matches", {})["problem"]
+
+
+def test_own_match_and_taps_survive_a_restart(price_list):
+    at = f"{datetime.now(live_board.IST) + timedelta(hours=1):%H:%M}"
+    key = lc.answer("/add", {"home": "Al Najma", "away": "Al Saqer", "at": at, "pre": ["4,5", "3.6", "1.75"]})["key"]
+    state = {"kick": 1, "second": 0, "score_h": 1, "score_a": 0, "red_h": 0, "red_a": 0}
+    lc.answer("/keep", {"key": key, "state": state})
+    tha = lc.hand_list([])[1]
+    lc.answer("/keep", {"key": tha["key"], "state": state})
+    found = {x["home"]: x for x in lc.hand_list([])}
+    assert found["Al Najma"]["own"] and found["Al Najma"]["state"] == state and found["Al Najma"]["label"].startswith(at)
+    assert found["Al Najma"]["pre"] == ["4.5", "3.6", "1.75"] and tha["state"] is None and lc.kept()[tha["key"]]["state"] == state
+    lc.answer("/forget", {"key": key})
+    assert "Al Najma" not in {x["home"] for x in lc.hand_list([])}
+    for bad in ({"at": "25:00"}, {"at": ""}, {"pre": []}, {"pre": ["1.2", "1.3", "1.4"]}, {"pre": ["a", "2", "3"]}, {"home": ""}):
+        with pytest.raises(ValueError):
+            lc.answer("/add", {"home": "A", "away": "B", "at": at, "pre": ["2", "3.4", "3.9"], **bad})
+
+
+def test_board_star_picks_the_bet():
+    assert lc.star(match(shots=(3, 3)), []) == (None, "")
+    pressed = lambda m, h, a: (m["H"].update(p=h), m["A"].update(p=a), lc.star(m, [])[0])[-1]
+    assert pressed(match((0, 1), 50, shots=(18, 3)), 40, 6) == "home-dc"
+    assert pressed(match((0, 0), 50, shots=(12, 12)), 20, 20) == "btts"
+    assert pressed(match((0, 0), 65, shots=(12, 12)), 20, 20) == "over-0.5"
 
 
 def test_typed_win_prices_still_get_a_sensible_goal_count():

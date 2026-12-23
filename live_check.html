@@ -4,76 +4,102 @@
 :root{--bg:#fff;--ink:#17201b;--soft:#5d6a63;--line:#d3dad6;--field:#f5f7f6;--bet:#0b6b3a;--fair:#8a5a00;--skip:#a32a22;--none:#4a5560}
 @media(prefers-color-scheme:dark){:root{--bg:#161b18;--ink:#edf2ef;--soft:#a3b0a9;--line:#39433d;--field:#212824;--bet:#17834b;--fair:#9a6700;--skip:#b93a31;--none:#5a6670}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
-main{max-width:560px;margin:0 auto;padding:16px}label,legend{display:block;font-weight:600;margin:14px 0 4px;padding:0}
+main{max-width:560px;margin:0 auto;padding:16px}label,.head{display:block;font-weight:600;margin:14px 0 4px}
 select,input{width:100%;padding:11px;font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:8px}
 button{padding:11px 14px;font:inherit;font-weight:600;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:8px;cursor:pointer}
 :focus-visible{outline:3px solid #3a7bd5;outline-offset:2px}button:disabled{opacity:.55}
-.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}.row>.fit{flex:none}fieldset{border:0;margin:14px 0 0;padding:0}
-.pick input{position:absolute;opacity:0;width:1px}.pick label{margin:0;text-align:center;padding:11px;border:1px solid var(--line);border-radius:8px;background:var(--field);cursor:pointer}
-.pick input:checked+label{background:var(--ink);color:var(--bg)}.pick input:focus-visible+label{outline:3px solid #3a7bd5;outline-offset:2px}
-#go{width:100%;margin-top:16px;background:var(--ink);color:var(--bg)}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}.row>.fit{flex:none}
+#game{margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:10px}#game .row{margin-top:8px}#game button{padding:9px 8px}
+#clock{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2}
+.side{display:grid;grid-template-columns:1fr auto auto auto;gap:8px;align-items:center;margin-top:8px}.side b{font-size:22px;min-width:1.2em;text-align:center;font-variant-numeric:tabular-nums}
+.side span{overflow-wrap:anywhere}.go{background:var(--ink)!important;color:var(--bg)!important;padding:14px 8px}
 #out{margin-top:18px}.verdict{color:#fff;border-radius:10px;padding:14px 16px}.verdict b{font-size:30px;line-height:1.1;display:block}
 .BET{background:var(--bet)}.FAIR{background:var(--fair)}.SKIP{background:var(--skip)}.NO{background:var(--none)}
-.soft{color:var(--soft);font-size:14px}table{width:100%;border-collapse:collapse;margin-top:6px;font-variant-numeric:tabular-nums}
+.soft{color:var(--soft);font-size:14px}p.soft{margin:8px 0 0}table{width:100%;border-collapse:collapse;margin-top:6px;font-variant-numeric:tabular-nums}
 td,th{padding:7px 4px;border-bottom:1px solid var(--line);text-align:left}td+td,th+th{text-align:right;white-space:nowrap}
 details{margin-top:14px}summary{cursor:pointer;font-weight:600}[hidden]{display:none!important}
 </style></head><body><main>
 <label for="match">Match</label>
-<div class="row"><select id="match"></select><button id="refresh" class="fit" type="button">Refresh</button></div>
-<div id="typed" hidden>
-<div id="names" class="row"><div><label for="home">Home team</label><input id="home" autocomplete="off"></div><div><label for="away">Away team</label><input id="away" autocomplete="off"></div></div>
-<div class="row"><div><label for="minute">Minute</label><input id="minute" placeholder="60 or HT" autocomplete="off"></div>
-<div><label for="score_h">Score</label><div class="row"><input id="score_h" inputmode="numeric" value="0" aria-label="Home goals"><input id="score_a" inputmode="numeric" value="0" aria-label="Away goals"></div></div>
-<div><label for="red_h">Red cards</label><div class="row"><input id="red_h" inputmode="numeric" value="0" aria-label="Home red cards"><input id="red_a" inputmode="numeric" value="0" aria-label="Away red cards"></div></div></div></div>
+<div class="row"><select id="match"><option value="">Loading matches…</option></select><button id="refresh" class="fit" type="button">Refresh</button></div>
+<p id="tip" class="soft" hidden></p>
+<div id="game" hidden>
+<div id="clock"></div><div id="how" class="soft"></div>
+<div class="row"><button id="back" type="button">−1 min</button><button id="on" type="button">+1 min</button><button id="kick" type="button"></button></div>
+<div class="side"><span id="nh"></span><button type="button" data-k="score_h">+ Goal</button><b id="score_h">0</b><button type="button" data-k="red_h">Red</button></div>
+<div class="side"><span id="na"></span><button type="button" data-k="score_a">+ Goal</button><b id="score_a">0</b><button type="button" data-k="red_a">Red</button></div>
+<div class="row"><span id="reds" class="soft"></span><button id="undo" class="fit" type="button">Undo last tap</button><button id="forget" class="fit" type="button" hidden>Remove match</button></div></div>
 <label for="bet">Bet</label><select id="bet"></select>
 <label for="price">Live price at Dafabet</label><input id="price" inputmode="decimal" placeholder="1.85" autocomplete="off">
-<fieldset><legend>Your own call, before you see ours</legend><div class="row pick">
-<div><input type="radio" name="me" id="me1" value="BET"><label for="me1">I'd bet it</label></div>
-<div><input type="radio" name="me" id="me2" value="PASS"><label for="me2">I'd pass</label></div></div></fieldset>
 <div id="pre" hidden><label for="p1">Prices before kickoff: home, draw, away</label><div class="row">
 <input id="p1" inputmode="decimal" aria-label="Home price before kickoff"><input id="p2" inputmode="decimal" aria-label="Draw price before kickoff"><input id="p3" inputmode="decimal" aria-label="Away price before kickoff"></div></div>
-<button id="go" type="button">Check</button>
+<div class="head">Your own call gives you our answer</div>
+<div class="row"><button class="go" data-me="BET" type="button">I'd bet it</button><button class="go" data-me="PASS" type="button">I'd pass</button></div>
 <div id="out" aria-live="polite"></div>
+<details id="more"><summary>Add a match ahead of time</summary>
+<div class="row"><div><label for="home">Home team</label><input id="home" autocomplete="off"></div><div><label for="away">Away team</label><input id="away" autocomplete="off"></div></div>
+<label for="at">Kickoff, India time</label><input id="at" placeholder="21:30" autocomplete="off">
+<label for="a1">Prices before kickoff: home, draw, away</label><div class="row"><input id="a1" inputmode="decimal" aria-label="Home price"><input id="a2" inputmode="decimal" aria-label="Draw price"><input id="a3" inputmode="decimal" aria-label="Away price"></div>
+<div class="row" style="margin-top:10px"><button id="add" type="button">Add match</button></div><p id="added" class="soft" aria-live="polite"></p></details>
 <details id="rec"><summary>Your calls against the system</summary><div id="finals"></div><div id="lines" class="soft">Loading results…</div></details>
 </main><script>
 const $=id=>document.getElementById(id),el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e}
-let matches=[],listed=[],filled=""
-const F=["home","away","minute","score_h","score_a","red_h","red_a"],P=["p1","p2","p3"],vals=()=>P.map(p=>$(p).value.trim().replace(",","."))
-const hand=()=>$("match").value.startsWith("hand"),fromList=()=>listed[+$("match").value.split(":")[1]]
-function typed(){const o=Object.fromEntries(F.map(f=>[f,$(f).value])),l=fromList();if(l)o.league=l.league;return o}
+const MIN=60000,KICK_LATE=1,SECOND_HALF=64      // usual minutes from the listed kickoff to the real one, and from there to the second half
+const P=["p1","p2","p3"],TEAM=["score_h","score_a","red_h","red_a"],num=v=>v.trim().replace(",",".")
+let feed=[],listed=[],taps=[],saving
 async function post(path,body){let r;try{r=await fetch(path.slice(1),{method:"POST",body:JSON.stringify(body||{})})}catch{throw Error("The check is not running. Run its cell again.")}
  const j=await r.json().catch(()=>({error:"The check is not running. Run its cell again."}));if(!r.ok||j.error)throw Error(j.error||"Try again.");return j}
-const now=()=>matches.find(m=>m.id===$("match").value)
-function fill(list){const keep=$("bet").value;$("bet").replaceChildren(...list.map(([v,n])=>new Option(n,v)));if([...$("bet").options].some(o=>o.value===keep))$("bet").value=keep}
-async function bets(){if(!hand())return fill(now()?now().bets:[]);const at=$("match").value;try{const r=await post("/bets",typed());if($("match").value===at)fill(r.bets)}catch{}}
-function other(){const h=hand(),l=h&&fromList();$("typed").hidden=$("pre").hidden=!h;$("names").hidden=!!l;for(const f of F)$(f).value=/_/.test(f)?"0":"";if(l){$("home").value=l.home;$("away").value=l.away}
- P.forEach((p,i)=>$(p).value=l?l.pre[i]:"");filled=l?vals().join():"";$("bet").replaceChildren();$("out").replaceChildren();return bets()}
-const labelOf=()=>$("match").selectedOptions[0]?.textContent
-async function load(){const keep=$("match").value,name=labelOf();$("refresh").disabled=true;if(!$("match").options.length)$("match").replaceChildren(new Option("Loading live matches…",""))
- try{const r=await post("/matches");matches=r.matches;listed=r.listed
- const g=el("optgroup"),h=el("optgroup");g.label=r.failed===r.leagues?"Scores can't be reached. Try Refresh.":matches.length?"Live scores found for you":"No match with live scores right now";h.label="No live scores: you type them"
- g.append(...matches.map(m=>new Option(m.label,m.id)));h.append(...listed.map((m,i)=>new Option(m.label,"hand:"+i)),new Option("Another match: type it in","hand"))
- $("match").replaceChildren(g,h);const same=[...$("match").options].find(o=>keep.startsWith("hand")?o.textContent===name:o.value===keep);if(same){$("match").value=same.value;if(!hand())bets()}else other()}catch(e){$("match").replaceChildren(new Option(e.message,""))}$("refresh").disabled=false}
+const live=()=>feed.find(m=>m.id===$("match").value),hand=()=>listed.find(m=>m.key===$("match").value)
+const fresh=m=>({kick:Date.parse(m.kickoff)+KICK_LATE*MIN,second:0,score_h:0,score_a:0,red_h:0,red_a:0})
+function minute(s){const t=Date.now(),e=(t-s.kick)/MIN;if(s.second)return t<s.second?45:Math.min(90,46+Math.floor((t-s.second)/MIN))
+ return e<0?0:e<45?Math.floor(e)+1:e<SECOND_HALF?45:Math.min(90,46+Math.floor(e-SECOND_HALF))}
+function phase(s){const e=(Date.now()-s.kick)/MIN;return e<0?"before":s.second?(Date.now()<s.second?"break":"second"):e<45?"first":e<SECOND_HALF?"break":"second"}
+function draw(){const m=hand();$("game").hidden=!m;if(!m)return;const s=m.state,p=phase(s),n=minute(s)
+ $("clock").textContent=p==="before"?"Not started":p==="break"?"End of first half or half-time":n>=90?"90' or later":n+"'"
+ $("how").textContent=p==="before"?"The clock starts by itself at "+m.label.slice(0,5)+".":s.second?"Timed from your second-half tap.":"Timed from the listed kickoff. If your screen shows another minute, correct it here."
+ $("kick").textContent=p==="before"||p==="first"?"Kicked off now":"2nd half now"
+ $("nh").textContent=m.home;$("na").textContent=m.away;for(const k of["score_h","score_a"])$(k).textContent=s[k]
+ $("reds").textContent="Red cards "+s.red_h+"-"+s.red_a;$("undo").disabled=!taps.length;$("forget").hidden=!m.own}
+function keep(){const m=hand();clearTimeout(saving);saving=setTimeout(()=>post("/keep",{key:m.key,state:m.state}).catch(e=>{$("how").textContent=e.message}),300)}
+function tap(change){const m=hand();if(!m)return;taps.push({...m.state});change(m.state);draw();keep()}
+function shift(d){tap(s=>{if(s.second)s.second-=d*MIN;else s.kick-=d*MIN})}
+function fill(list,want){const old=want||$("bet").value;$("bet").replaceChildren(...list.map(([v,n])=>new Option(n,v)));if([...$("bet").options].some(o=>o.value===old))$("bet").value=old}
+async function bets(want){const m=live(),h=hand();if(m)return fill(m.bets,want);if(!h)return fill([]);try{const r=await post("/bets",{home:h.home,away:h.away,...h.state});if(hand()===h)fill(r.bets,want)}catch{}}
+function picked(){const m=live(),h=hand();taps=[];$("out").replaceChildren();P.forEach((p,i)=>$(p).value=h?h.pre[i]:"");$("pre").hidden=true;$("price").value="";tips();draw();bets(m&&m.star)}
+function tips(){const m=live();$("tip").textContent=m&&m.why||"";$("tip").hidden=!$("tip").textContent}
+async function load(){const was=$("match").value,busy=$("refresh");busy.disabled=true
+ try{const r=await post("/matches"),mine=hand();feed=r.matches;listed=r.listed.map(m=>mine&&m.key===mine.key?{...m,state:mine.state}:{...m,state:m.state&&m.state.kick?m.state:fresh(m)})
+ const g=el("optgroup"),h=el("optgroup");g.label=r.failed===r.leagues?"Live scores can't be reached. Try Refresh.":feed.length?"Live scores fill in by themselves":"No match with live scores right now"
+ h.label=r.problem||(listed.length?"No live scores: clock runs, you tap goals":"No other match in the next hours. Add one below.");g.append(...feed.map(m=>new Option(m.label,m.id)));h.append(...listed.map(m=>new Option(m.label,m.key)))
+ $("match").replaceChildren(g,h);const all=[...$("match").options];if(all.some(o=>o.value===was)&&was){$("match").value=was;tips();draw();if(live())bets()}
+ else{const next=listed.filter(m=>Date.parse(m.kickoff)<=Date.now()).pop();if(!feed.length&&next)$("match").value=next.key;picked()}}
+ catch(e){if(!feed.length&&!listed.length)$("match").replaceChildren(new Option(e.message,""))}busy.disabled=false}
 function show(r){const o=$("out"),v=el("div",null,"verdict "+r.system.split(" ")[0]);v.append(el("b",r.system),el("div",r.bet+" at "+r.price.toFixed(2)))
  if(r.chance!=null)v.append(el("div","Chance "+Math.round(r.chance*100)+"%. "+(r.lowest?"Bet only at "+r.lowest.toFixed(2)+" or higher.":"Too unlikely for a price we can trust.")))
  o.replaceChildren(v,el("p",r.reason));for(const w of r.warnings)o.append(el("p",w,"soft"))
  o.append(el("p",`Based on ${r.clock} ${r.match}. ${r.shots?r.shots+". ":""}${r.typed?"After the match, type the final score under Your calls against the system.":"If your screen shows a different score, wait a minute and check again."}`,"soft"))
- const row=el("div",null,"row"),i=el("input"),b=el("button","Save stake","fit");i.inputMode="decimal";i.placeholder="Placed it? Type your stake in ₹";i.setAttribute("aria-label","Your stake in rupees")
- b.onclick=async()=>{try{await post("/stake",{id:r.id,stake:i.value});b.textContent="Saved"}catch(e){b.textContent="Not saved"}};row.append(i,b);o.append(row)
+ const row=el("div",null,"row"),i=el("input"),b=el("button","Save stake","fit");row.style.marginTop="10px";i.inputMode="decimal";i.placeholder="Placed it? Stake in ₹";i.setAttribute("aria-label","Your stake in rupees")
+ b.onclick=async()=>{try{await post("/stake",{id:r.id,stake:num(i.value)});b.textContent="Saved"}catch(e){b.textContent="Not saved"}};row.append(i,b);o.append(row)
  if(r.others){const d=el("details"),t=el("table"),h=el("tr");h.append(el("th","Bet"),el("th","Chance"),el("th","Lowest price"));t.append(h)
   for(const x of r.others){const q=el("tr");q.append(el("td",x.name),el("td",Math.round(x.chance*100)+"%"),el("td",x.lowest?x.lowest.toFixed(2):"none"));t.append(q)}
   d.append(el("summary","Every other bet on this match"),t);o.append(d)}}
-$("go").onclick=async()=>{const h=hand(),m=h||now(),me=document.querySelector("[name=me]:checked"),say=t=>$("out").replaceChildren(el("p",t))
- if(!m)return say("Pick a live match first.");if(!$("price").value.trim())return say("Type the live price first.");if(!me)return say("Pick your own call first, so your gut gets a fair score.")
- $("go").disabled=true;$("go").textContent="Checking…"
- try{const r=await post("/check",{...(h?{manual:typed()}:{match:m.id,league:m.league}),bet:$("bet").value,price:$("price").value.replace(",","."),me:me.value,pre:$("pre").hidden||h&&filled&&vals().join()===filled?[]:vals()})
-  show(r);if(r.need_pre)$("pre").hidden=false;me.checked=false;if($("rec").open)record()}catch(e){say(e.message)}
- $("go").disabled=false;$("go").textContent="Check"}
+for(const b of document.querySelectorAll(".go"))b.onclick=async()=>{const m=live(),h=hand(),say=t=>$("out").replaceChildren(el("p",t)),all=[...document.querySelectorAll(".go")]
+ if(!m&&!h)return say("Pick a match first, or add one below.");if(h&&phase(h.state)==="before")return say("This match has not started. If it has, tap Kicked off now.");if(!$("price").value.trim()){$("price").focus();return say("Type the live price first.")}
+ const typed=P.map(p=>num($(p).value)),changed=h?typed.join()!==h.pre.join():!$("pre").hidden,what=h&&{home:h.home,away:h.away,league:h.league,minute:String(minute(h.state)),...h.state}
+ all.forEach(x=>x.disabled=true);say("Checking…")
+ try{const r=await post("/check",{...(h?{manual:what}:{match:m.id,league:m.league}),bet:$("bet").value,price:num($("price").value),me:b.dataset.me,pre:h&&h.own||changed?typed:[]})
+  show(r);if(h||r.need_pre)$("pre").hidden=false;if($("rec").open)record()}catch(e){say(e.message)}all.forEach(x=>x.disabled=false)}
 async function record(){try{const r=await post("/record");$("lines").replaceChildren(...r.lines.map(t=>el("p",t)));finals(r.unfinished)}catch(e){$("lines").textContent=e.message}}
 function finals(list){$("finals").replaceChildren(...(list.length?[el("p","Type the score after 90 minutes, without extra time or penalties:")]:[]),...list.map(m=>{const d=el("div"),row=el("div",null,"row"),a=el("input"),b=el("input"),s=el("button","Save","fit")
  for(const[x,t]of[[a,m.home],[b,m.away]]){x.inputMode="numeric";x.placeholder=t;x.setAttribute("aria-label","Final goals, "+t)}
  s.onclick=async()=>{try{await post("/final",{id:m.id,home:a.value,away:b.value});s.textContent="Saved";const r=await post("/record");$("lines").replaceChildren(...r.lines.map(t=>el("p",t)))}catch(e){s.textContent="Save";$("lines").replaceChildren(el("p",e.message))}}
  row.append(a,b,s);d.append(el("p",`${m.home} v ${m.away}, ${m.day}`),row);return d}))}
-for(const f of["home","away","score_h","score_a"])$(f).onchange=bets
-$("rec").ontoggle=()=>{if($("rec").open)record()};$("match").onchange=other;$("refresh").onclick=load;$("price").onkeydown=e=>{if(e.key==="Enter")$("go").click()};load()
+for(const b of document.querySelectorAll("[data-k]"))b.onclick=()=>{tap(s=>s[b.dataset.k]++);bets()}
+$("undo").onclick=()=>{const m=hand();if(!taps.length)return;m.state=taps.pop();draw();keep();bets()}
+$("back").onclick=()=>shift(-1);$("on").onclick=()=>shift(1)
+$("kick").onclick=()=>{const p=phase(hand().state);tap(s=>{if(p==="before"||p==="first"){s.kick=Date.now();s.second=0}else s.second=Date.now()})}
+$("add").onclick=async()=>{try{const r=await post("/add",{home:$("home").value,away:$("away").value,at:$("at").value,pre:["a1","a2","a3"].map(i=>$(i).value)});await load();$("match").value=r.key;picked()
+ $("added").textContent="Added. It stays in the list above.";for(const i of["home","away","at","a1","a2","a3"])$(i).value=""}catch(e){$("added").textContent=e.message}}
+$("forget").onclick=async()=>{const m=hand();try{await post("/forget",{key:m.key});await load()}catch(e){$("how").textContent=e.message}}
+$("rec").ontoggle=()=>{if($("rec").open)record()};$("match").onchange=picked;$("refresh").onclick=load
+setInterval(draw,1000);setInterval(()=>{if(!document.hidden&&document.activeElement!==$("match")&&document.activeElement!==$("bet"))load()},60000);load()
 </script></body></html>

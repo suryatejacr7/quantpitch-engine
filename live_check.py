@@ -6,7 +6,8 @@
   python live_check.py record                                    settle and compare your calls with the system's
 
 Bets: home, away, home-dnb, away-dnb, btts, btts-no, home-dc, away-dc, no-draw, draw, over-2.5, under-3 and so on.
-A match ESPN does not cover can be typed in on the page: teams, minute, score, red cards and the prices before kickoff.
+Matches ESPN does not cover come from the nightly price list, or can be added on the page ahead of time. They get a clock that
+runs by itself and buttons for goals and red cards.
 Everything else comes from free ESPN data and uses no odds requests. Each check is saved in live_checks.csv, with the price
 you typed, because past live prices can't be bought or found anywhere.
 """
@@ -17,20 +18,25 @@ import math
 import os
 import re
 import threading
+import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import numpy as np
 
 import live_board
 import live_model
+import star_board
+import sync
 from core import LIVE_LEAGUES, devig
 from live_train import before_kickoff, odds_rows
 from settle_live import fetch_final_score
 
 LOG = live_board.APP / "live_checks.csv"
+KEPT = live_board.APP / "live_typed.json"       # matches added by hand, and the clock, score and cards of every typed match
 PAGE = live_board.APP / "live_check.html"
 FIELDS = ["id", "at_ist", "match_id", "league", "home", "away", "minute", "score_h", "score_a", "red_h", "red_a",
           "sh_h", "sh_a", "sot_h", "sot_a", "crn_h", "crn_a", "pre_from", "pre_h", "pre_d", "pre_a",
@@ -43,6 +49,8 @@ EXTREME = 0.93                      # a favourite this strong before kickoff usu
 ENOUGH = 50                         # decided calls before a record says anything
 TYPED = "typed:"                    # match ids of matches typed in by hand
 OTHER = "OTHER"                     # league of a typed match that is not on the nightly price list
+AHEAD, BEHIND = timedelta(hours=14), timedelta(hours=4)     # which matches of the price list are shown
+LIST_AGE = 30 * 60                  # seconds before the price list is downloaded again
 LOCK = threading.Lock()
 
 # ---------------------------------------------------------------- bets
@@ -85,27 +93,105 @@ def live_matches():
     with ThreadPoolExecutor(max_workers=12) as pool:
         return [m for part in pool.map(live_board.fetch_league, live_board.LEAGUES) for m in part]
 
-def started():
-    """Matches on the nightly price list that kicked off in the last four hours and have a Pinnacle price."""
+def list_path():
     folder = os.environ.get("PAPERBOOK_DIR")
-    path = os.path.join(folder, "slate.csv") if folder else live_board.APP / "slate.csv"
+    return (Path(folder) if folder else live_board.APP) / "slate.csv"
+
+def refresh_list():
+    """Download the nightly price list if this copy is missing or old. Returns a problem to show, or ''.
+
+    The page has to do this itself: Colab empties the folder when it restarts, and only another cell filled it."""
+    path = list_path()
+    if path.exists() and time.time() - path.stat().st_mtime < LIST_AGE:
+        return ""
     try:
-        with open(path, newline="", encoding="utf-8") as f:
+        body = sync._ledger("contents/slate.csv", "application/vnd.github.raw+json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".part")
+        tmp.write_bytes(body)
+        tmp.replace(path)
+        return ""
+    except (OSError, SystemExit) as err:
+        if path.exists():
+            return ""
+        return f"Our price list could not be loaded ({err}). Run cell 1 and this cell again."
+
+def on_list(ahead=timedelta(0)):
+    """Matches of the nightly price list with a Pinnacle price that kicked off lately or start within this time."""
+    try:
+        with list_path().open(newline="", encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
     except OSError:
         return []
     now = datetime.now(timezone.utc)
     return [r for r in rows if r.get("p_h") and "no Pinnacle 1X2" not in (r.get("flags") or "")
-              and timedelta(0) <= now - datetime.fromisoformat(r["kickoff_utc"]) < timedelta(hours=4)]
+            and -ahead <= now - datetime.fromisoformat(r["kickoff_utc"]) < BEHIND]
 
-def not_in_feed(live):
-    """Started matches from the price list that ESPN is not showing."""
-    found = [live_board.find_watch_entry(m, started()) for m in live]
-    return [r for r in started() if r not in found]
+# ---------------------------------------------------------------- matches without live scores
+def kept():
+    try:
+        return json.loads(KEPT.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+def keep(change):
+    """Apply change(dict) to the saved matches, dropping those that kicked off over a day ago."""
+    with LOCK:
+        old = datetime.now(timezone.utc) - timedelta(days=1)
+        now = {k: v for k, v in kept().items() if datetime.fromisoformat(v["kickoff"]) > old}
+        change(now)
+        tmp = KEPT.with_suffix(".tmp")
+        tmp.write_text(json.dumps(now, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(KEPT)
+
+def key_of(league, home, away, kickoff):
+    return f"{league}|{home}|{away}|{kickoff}"
+
+def add_match(home, away, at, pre):
+    """A match of your own, ahead of time. at: kickoff as HH:MM in India time, today or in the next hours."""
+    t = typed_match({"home": home, "away": away, "minute": "1"})
+    clock = re.fullmatch(r"(\d{1,2})[:.](\d{2})", str(at or "").strip())
+    if not clock or int(clock[1]) > 23 or int(clock[2]) > 59:
+        raise ValueError("Type the kickoff as 21:30, in India time.")
+    now = datetime.now(live_board.IST)
+    start = now.replace(hour=int(clock[1]), minute=int(clock[2]), second=0, microsecond=0)
+    start = min((start + timedelta(days=d) for d in (-1, 0, 1)), key=lambda x: abs(x - now - timedelta(hours=9)))    # 3 hours ago to 21 ahead
+    p = check_pre(pre)
+    if not p:
+        raise ValueError("Type the three prices: home, draw, away.")
+    names, kickoff = [t["H"]["name"], t["A"]["name"]], start.astimezone(timezone.utc).isoformat()
+    key = key_of(OTHER, *names, kickoff)
+    keep(lambda d: d.update({key: {"kickoff": kickoff, "home": names[0], "away": names[1], "pre": [f"{v:g}" for v in p]}}))
+    return key
+
+def save_state(key, state):
+    """The page's clock, score and cards, so a refresh or a restart loses nothing."""
+    clean = {k: int(state.get(k) or 0) for k in ("kick", "second", "score_h", "score_a", "red_h", "red_a")}
+    kickoff = datetime.fromisoformat(key.split("|")[-1]).isoformat()
+    keep(lambda d: d.setdefault(key, {"kickoff": kickoff}).update(state=clean))
+
+def hand_list(live):
+    """Matches to follow by hand: started or coming, without live scores, from the price list and your own."""
+    saved, out, now = kept(), [], datetime.now(timezone.utc)
+    for r in on_list(AHEAD):
+        started = datetime.fromisoformat(r["kickoff_utc"]) <= now
+        if started or r["league"] not in LIVE_LEAGUES:      # the feed will bring the others at kickoff
+            key = key_of(r["league"], r["home"], r["away"], r["kickoff_utc"])
+            out.append({"key": key, "league": r["league"], "home": r["home"], "away": r["away"], "kickoff": r["kickoff_utc"],
+                        "pre": [f"{1 / max(float(r[k]), 0.001):.2f}" for k in ("p_h", "p_d", "p_a")]})
+    for key, v in saved.items():
+        if v.get("pre") and now - datetime.fromisoformat(v["kickoff"]) < BEHIND:
+            out.append({"key": key, "league": OTHER, "own": True, **{k: v[k] for k in ("home", "away", "kickoff", "pre")}})
+    names = [{"home": r["home"], "away": r["away"], "key": r["key"]} for r in out]
+    shown = {e["key"] for m in live for e in [live_board.find_watch_entry(m, names)] if e}
+    for r in out:
+        r["state"] = saved.get(r["key"], {}).get("state")
+        r["label"] = f"{datetime.fromisoformat(r['kickoff']).astimezone(live_board.IST):%H:%M} {r['home']} v {r['away']}"
+    return sorted((r for r in out if r["key"] not in shown), key=lambda r: r["kickoff"])
 
 def slate_price(m):
     """Pinnacle's fair price from the nightly list, if this match is on it."""
-    r = live_board.find_watch_entry(m, started())
+    r = live_board.find_watch_entry(m, on_list(timedelta(hours=1)))
     if not r:
         return None
     over = float(r["p_o25"]) if r.get("p_o25") and "no Pinnacle O2.5" not in r["flags"] else None
@@ -408,25 +494,58 @@ def record_lines(c):
 def bets_on(home, away, goals):
     return [[b, bet_name(b, home, away)] for b in menu(goals)]
 
+def star(m, watch):
+    """(bet, words) of the live board's star on this match, or (None, '')."""
+    signals = live_board.analyze(m, watch)
+    if not signals:
+        return None, ""
+    kind, family, team, _ = star_board.split_signal(signals[0])
+    side = "away" if team == m["A"]["name"] else "home"
+    me, them = (m["A"], m["H"]) if side == "away" else (m["H"], m["A"])
+    market = star_board.market(family, me["g"], them["g"])
+    bet = {"BTTS Yes": "btts", "Double chance": f"{side}-dc", "DNB": f"{side}-dnb"}.get(market) or f"over-{m['H']['g'] + m['A']['g'] + 0.5:g}"
+    return bet, f"Live board star: {kind}, {bet_name(bet, m['H']['name'], m['A']['name'])}"
+
+def check_pre(values):
+    """Three typed prices from before kickoff -> floats, or None when left empty."""
+    try:
+        typed = [float(str(v).strip().replace(",", ".")) for v in values or [] if str(v).strip()]
+    except ValueError:
+        raise ValueError("The prices from before kickoff must be numbers such as 1.85.") from None
+    if typed and (len(typed) != 3 or min(typed) <= 1):
+        raise ValueError("Type all three prices from before kickoff: home, draw, away.")
+    if typed and not 0.97 < sum(1 / v for v in typed) < 1.25:
+        raise ValueError("Those three prices don't fit together. Check the prices from before kickoff: home, draw, away.")
+    return typed or None
+
+def matches():
+    problem = refresh_list()
+    rows, watch, out = live_matches(), live_board.load_live_watch(), []
+    for m in rows:
+        bet, words = star(m, watch)
+        out.append({"id": m["id"], "league": m["lg"], "star": bet, "why": words,
+                    "label": f"{'★ ' if bet else ''}{m['clk']} {m['H']['name']} {m['H']['g']}-{m['A']['g']} {m['A']['name']} ({m['lg']})",
+                    "bets": bets_on(m["H"]["name"], m["A"]["name"], m["H"]["g"] + m["A"]["g"])})
+    out.sort(key=lambda x: (not x["star"], x["league"], x["label"]))
+    return {"failed": len(live_board.FAILED), "leagues": len(live_board.LEAGUES), "problem": problem, "matches": out, "listed": hand_list(rows)}
+
 def answer(path, body):
     if path == "/matches":
-        rows = sorted(live_matches(), key=lambda m: (m["lg"], m["H"]["name"]))
-        return {"failed": len(live_board.FAILED), "leagues": len(live_board.LEAGUES), "matches": [
-            {"id": m["id"], "league": m["lg"], "label": f"{m['clk']} {m['H']['name']} {m['H']['g']}-{m['A']['g']} {m['A']['name']} ({m['lg']})",
-             "bets": bets_on(m["H"]["name"], m["A"]["name"], m["H"]["g"] + m["A"]["g"])} for m in rows], "listed": [
-            {"league": r["league"], "home": r["home"], "away": r["away"], "label": f"{r['home']} v {r['away']} ({r['league']})",
-             "pre": [f"{1 / max(float(r[k]), 0.001):.2f}" for k in ("p_h", "p_d", "p_a")]} for r in not_in_feed(rows)]}
+        return matches()
+    if path == "/add":
+        return {"key": add_match(body.get("home"), body.get("away"), body.get("at"), body.get("pre"))}
+    if path == "/keep":
+        save_state(body["key"], body["state"])
+        return {"saved": True}
+    if path == "/forget":
+        keep(lambda d: d.pop(body["key"], None))
+        return {"saved": True}
     if path == "/bets":
         m = typed_match({**body, "minute": "45", "home": body.get("home") or "Home", "away": body.get("away") or "Away"})
         return {"bets": bets_on(m["H"]["name"], m["A"]["name"], m["H"]["g"] + m["A"]["g"])}
     if path == "/check":
-        typed = [float(v) for v in body.get("pre") or [] if str(v).strip()]
-        if typed and (len(typed) != 3 or min(typed) <= 1):
-            raise ValueError("Type all three prices from before kickoff: home, draw, away.")
-        if typed and not 0.97 < sum(1 / v for v in typed) < 1.25:
-            raise ValueError("Those three prices don't fit together. Check the prices from before kickoff: home, draw, away.")
         return check(body.get("match"), body.get("league"), body["bet"], body["price"], body.get("me"), body.get("note") or "",
-                     typed or None, body.get("manual"))
+                     check_pre(body.get("pre")), body.get("manual"))
     if path == "/final":
         save_final(body["id"], body["home"], body["away"])
         return {"saved": True}
