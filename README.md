@@ -152,8 +152,8 @@ same prices ahead of kickoff, also for cups ESPN does not carry (Turkish Cup, Em
 - **Min odds (+3% EV)**: 3% above the value implied by Pinnacle's margin-free price. It is a price
   threshold, not proof of an edge. DNB and 1X/X2 are thresholds derived from 1X2, not quoted odds.
 - **WHAT TO DO**: one verdict per match over win, Draw No Bet, BTTS, Double Chance and goal lines. Goals
-  are the last choice: they are shown first only when no other type fits. BET needs a
-  saved price at least 2% above Pinnacle's fair price, at odds 1.45 to 4.50. Draw No Bet and Double Chance use
+  are the last choice: they are shown first only when no other type fits. The rules are those of
+  the daily picks above (BET, LEAN, SKIP). Draw No Bet and Double Chance use
   Pinnacle's 1X2. BTTS uses Pinnacle's price, or an estimate that never makes a BET. `signals` logs
   the best passing pick of each bet type per match (up to 10 units a day per type), and `report` shows results by
   bet type. Refunds and half wins or losses are settled on the 90-minute score. There is no closing price for BTTS
