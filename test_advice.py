@@ -20,8 +20,10 @@ def test_words_match_the_grade_in_todays_picks():
     grade, text = picks.advice(ready(odds_h="2.04"), 0.015, 3100)
     assert grade == picks.choose(ready(odds_h="2.04"))[0] == "BET" and "Arsenal to win, not below 2.00" in text and "₹50" in text
     grade, text = picks.advice(ready(odds_h="1.98"))
-    assert grade == "LEAN" and "Only take Arsenal to win at 2.00 or higher" in text and "now 1.98" in text
-    assert picks.advice(ready(odds_h="1.80")) == ("SKIP", "nearest is Arsenal to win at 2.00 or higher (now 1.80).")
+    assert (grade, text) == ("SKIP", "the price is slightly short.")
+    assert picks.advice(ready(odds_h="1.80")) == ("SKIP", "no bet at a good enough price.")
+    grade, text = picks.advice(ready(odds_h="1.62", p_h="0.6", p_d="0.22", p_a="0.18", odds_d="4.2", odds_a="5.2"))
+    assert grade == "LIKELY" and text.startswith("Arsenal to win at 1.62, we make it 60%")
     assert "Check team news" not in text and "check team news" in picks.advice(ready(odds_h="2.04", flags="CHECK NEWS"))[1]
 
 
@@ -33,7 +35,7 @@ def test_missing_bookmaker_price_names_the_side_and_price_to_look_for():
     r = ready(home="Madura United", away="Persita Tangerang", league="IDN", p_h="0.2685", p_d="0.2634",
               p_a="0.4681", odds_h="", odds_d="", odds_a="", p_o25="0.5399")
     grade, text = picks.advice(r)
-    assert grade == "SKIP" and "or higher (no price saved)" in text
+    assert grade == "SKIP" and "no Dafabet price saved. Persita Tangerang" in text and "is worth it from" in text
     five = picks.lowest_prices(r)
     assert "Persita Tangerang to win 2.18 (no price saved)" in five and "Madura" not in five
     assert "Persita Tangerang Draw No Bet" in five and "Persita Tangerang or draw" in five and "our estimate" in five
