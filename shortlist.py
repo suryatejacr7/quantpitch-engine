@@ -64,7 +64,7 @@ def saved_fixtures(hours):
             extra += f" | O2.5 {r['odds_o25']} | U2.5 {r['odds_u25']}"
         rows.append({"lg": r["league"], "home": r["home"], "away": r["away"], "h": h, "d": d, "a": a,
                      "header": f"{r['league']} | {ko.astimezone(IST):%d %b %H:%M} IST | {r['home']} v {r['away']}",
-                     "extra": extra})
+                     "extra": extra, "advice": ": ".join(paper.advice(r))})
     return rows
 
 def upsert_live_watch(new_entries):
@@ -136,7 +136,8 @@ def main():
 
     # Always add the saved board (0 API credits; also has the cups and leagues without a model)
     for row in saved_fixtures(float(hours)):
-        fixtures.setdefault(f"{row['lg']}|{row['home'].lower()}|{row['away'].lower()}", row)
+        fx = fixtures.setdefault(f"{row['lg']}|{row['home'].lower()}|{row['away'].lower()}", row)
+        fx["advice"] = row["advice"]
     if not fixtures:
         print(f"No saved matches kick off in the next {hours}h.")
 
@@ -150,6 +151,8 @@ def main():
         flag = " [DRAW_TRAP -> DNB]" if info["draw_trap"] else ""
         meta_line = f" -> Tier {t} | Fav @{info['pre_ml']:.2f} | Opp @{info['opp_ml']:.2f} ({info['odds_ratio']:.2f}x) | Draw @{fx['d']:.2f}{flag}"
         entry_txt = f"{fx['header']}\n{meta_line}\n -> {fx['extra']}"
+        if fx.get("advice"):
+            entry_txt += f"\n => {fx['advice']}"
         tiered[t].append((info["pre_ml"], entry_txt))
 
         if t in ("S", "A", "B"):

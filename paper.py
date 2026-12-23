@@ -13,6 +13,7 @@ import argparse
 import csv
 import difflib
 import json
+import math
 import os
 import re
 import threading
@@ -49,6 +50,7 @@ DEFAULT_KELLY_FRAC = 0.25
 MAX_STAKE_FRAC = 0.05   # hard cap at 5% of bankroll per bet
 NOT_BETTABLE = ("pinnacle", "betfair_ex", "matchbook", "smarkets")
 TARGET_EV = 0.03        # printed minimum price
+NEAR_PRICE = 1.05       # advice: a price up to 5% short of the lowest one worth taking may still move there
 ODDS_URL = "https://api.the-odds-api.com/v4/sports"
 ESPN_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 
@@ -139,6 +141,9 @@ def _build_slate_row(lg, ko, home, away, p, markets, weights):
         flags.append("mkt-only")
     p_h = p_d = p_a = p_1x = p_x2 = p_o25 = p_btts = ""
     oh = od = oa = oo = ou = ""
+    for m, name in ((m1, "1X2"), (mo, "O2.5")):      # without Pinnacle there is no value check
+        if not m or m["ref"] is None:
+            flags.append(f"no Pinnacle {name}")
     lean, lean_p, lean_odds = "", 0.0, ""
     if m1:
         base = m1["ref"] if m1["ref"] is not None else m1["cons"]
@@ -481,11 +486,62 @@ def signals(args):
             known = sorted(set(d[(d.league == lg) & (d.date > d.date.max() - pd.Timedelta(days=400))].home))
             print(f"    {u}  (closest: {difflib.get_close_matches(raw, known, 3, 0.3)})")
 
+def advice(r):
+    """One slate row -> (verdict, plain words). BET needs the rule signals() logs "line" picks by:
+    EV of at least MIN_EV["line"] against Pinnacle's fair price, at odds from MIN_ODDS to MAX_ODDS."""
+    flags = r.get("flags") or ""
+    news = " Check team news first: our model disagrees with the market." if "CHECK NEWS" in flags else ""
+    num = lambda k: float(r[k]) if r.get(k) else 0.0
+    sides = []     # (name, fair chance, saved price, lowest price worth taking, market)
+    if "no Pinnacle 1X2" not in flags and num("p_h"):
+        sides += [(f"{r['home']} to win", num("p_h"), num("odds_h"), "1x2"), ("Draw", num("p_d"), num("odds_d"), "1x2"),
+                  (f"{r['away']} to win", num("p_a"), num("odds_a"), "1x2")]
+    if "no Pinnacle O2.5" not in flags and num("p_o25"):
+        sides += [("Over 2.5 goals", num("p_o25"), num("odds_o25"), "ou25"),
+                  ("Under 2.5 goals", 1 - num("p_o25"), num("odds_u25"), "ou25")]
+    if not sides:
+        return "SKIP", "no Pinnacle price saved, so the value can't be checked."
+    sides = [(n, p, price, math.ceil((1 + MIN_EV["line"]) / p * 100 - 1e-9) / 100, m) for n, p, price, m in sides if p > 0]
+    value = [s for s in sides if MIN_ODDS <= s[2] <= MAX_ODDS and ev(s[1], s[2]) >= MIN_EV["line"]]
+    if value:
+        name, p, price, low, _ = max(value, key=lambda s: ev(s[1], s[2]))
+        return "BET", (f"{name}. Saved price {price:.2f}, lowest worth taking {low:.2f}. "
+                       f"Fair chance {p:.0%}, so this price pays a little more than it should.{news}")
+    top = {m: max((s for s in sides if s[4] == m), key=lambda s: s[1]) for m in {s[4] for s in sides}}
+    wait, low_price = [], []
+    for s in sides:
+        name, p, price, low, m = s
+        if not MIN_ODDS <= low <= MAX_ODDS:
+            continue
+        if price and low <= price * NEAR_PRICE:
+            wait.append((p, f"{name} at {low:.2f} or higher (saved price {price:.2f}, chance {p:.0%})"))
+        elif not price and s is top[m]:
+            wait.append((p, f"{name} at {low:.2f} or higher (no bookmaker price saved, chance {p:.0%})"))
+        elif price and s is top[m]:
+            low_price.append(f"{name} at {price:.2f} pays too little, it needs {low:.2f}.")
+    if wait:
+        picks = " OR ".join(text for _, text in sorted(wait, reverse=True)[:2])
+        return "WAIT FOR PRICE", " ".join([f"only take {picks}.", *low_price]) + news
+    return "SKIP", " ".join(low_price or [f"no side has a fair price between {MIN_ODDS:.2f} and {MAX_ODDS:.2f} close to what is offered."]) + news
+
+def print_advice(slate):
+    order = {"BET": 0, "WAIT FOR PRICE": 1, "SKIP": 2}
+    lines = sorted(((*advice(r), r) for r in slate), key=lambda x: (order[x[0]], x[2]["kickoff_utc"]))
+    count = lambda v: sum(x[0] == v for x in lines)
+    print(f"\n=== WHAT TO DO ({count('BET')} BET | {count('WAIT FOR PRICE')} WAIT FOR PRICE | {count('SKIP')} SKIP) ===")
+    print("Check the price on Dafabet before you bet. If it is below the lowest price shown, don't take it.")
+    if not count("BET"):
+        print("No match is a bet at the saved prices. No bet is a normal result.")
+    for verdict, text, r in lines:
+        print(f"\n{verdict}: {r['home']} v {r['away']} ({r['league']}, {iso(r['kickoff_utc']).astimezone(IST):%d %b %H:%M} IST)\n   {text}")
+    print("\nBET means the price is good compared with Pinnacle, not that it will win. This is still on paper trial.")
+
 def today(args):
     """Print the full unfiltered upcoming match board (sorted by Win %) plus any paper picks."""
     cur = now()
     slate = [r for r in read_slate() if iso(r["kickoff_utc"]) > cur]
     if slate:
+        print_advice(slate)
         slate.sort(key=lambda r: -float(r["lean_p"] or 0))
         print(f"\n=== FULL MATCH BOARD ({len(slate)} Upcoming Fixtures — Sorted by Win %, No EV Filter) ===")
         shdr = f"{'KO (IST)':<13} {'LG':<4} {'MATCH':<28} {'xG':<9} {'H/D/A %':<11} {'O2.5':>5} {'BTTS':>5} {'MKT H/D/A':<17} {'TOP LEAN & NOTES'}"
@@ -521,7 +577,7 @@ def today(args):
     upcoming = sorted([r for r in open_rows if iso(r["kickoff_utc"]) > cur], key=lambda r: r["kickoff_utc"])
     past_open = len(open_rows) - len(upcoming)
     if not upcoming:
-        print("No upcoming open pre-match signals.")
+        print("\nNo paper picks are open for upcoming matches.")
         if past_open:
             print(f"({past_open} past-kickoff open row(s) awaiting settlement — run `python paper.py settle`.)")
         return
@@ -534,7 +590,7 @@ def today(args):
         odds_val = float(r["odds"])
         ev_val = float(r["ev"]) if r.get("ev") else 0.0
         p_est = (1.0 + ev_val) / odds_val if odds_val > 0 else 0.0
-        min_o = (1.0 + TARGET_EV) / p_est if p_est > 0 else float("inf")
+        min_o = (1.0 + MIN_EV.get(r["track"], TARGET_EV)) / p_est if p_est > 0 else float("inf")
         frac = min(kelly(p_est, odds_val) * k_frac, MAX_STAKE_FRAC)
         raw_stake = frac * bankroll
         stake = int(round(raw_stake / 10.0) * 10) if bankroll >= 500 else round(raw_stake, 2)
