@@ -19,6 +19,12 @@ BATCH = 5                           # most tournaments one odds request accepts
 MIN_INTERVAL = 1.0                  # seconds between calls; the documented minimum is 0.5
 FULL_TIME, OVER_UNDER = "101", "1010"                               # market ids
 OUTCOMES = {FULL_TIME: ("101", "102", "103"), OVER_UNDER: ("1010", "1011")}  # home draw away | over under 2.5
+# The same answer also carries these, at no extra request (ids read from /markets, Dec 2026).
+DNB, BTTS, DOUBLE = "10214", "104", "101902"
+OUTCOMES |= {DNB: ("10214", "10215"), BTTS: ("104", "105"), DOUBLE: ("101902", "101903", "101904")}
+LINES = {"108": 1.5, "10166": 1.75, "10168": 2.0, "10170": 2.25, OVER_UNDER: 2.5, "10172": 2.75, "10174": 3.0,
+         "10176": 3.25, "1012": 3.5, "10178": 3.75, "10180": 4.0, "10182": 4.25, "1014": 4.5}
+OUTCOMES |= {m: (m, str(int(m) + 1)) for m in LINES}
 
 def enabled():
     return bool(os.environ.get(KEY_NAME))
@@ -84,9 +90,14 @@ def _bookmaker(name, book, home, away):
     markets = []
     if p := _prices(book, FULL_TIME):
         markets.append({"key": "h2h", "outcomes": [{"name": n, "price": x} for n, x in zip((home, "Draw", away), p)]})
-    if p := _prices(book, OVER_UNDER):
-        markets.append({"key": "totals", "outcomes": [{"name": n, "price": x, "point": 2.5}
-                                                      for n, x in zip(("Over", "Under"), p)]})
+    totals = [{"name": n, "price": x, "point": line} for m, line in LINES.items() if (p := _prices(book, m))
+              for n, x in zip(("Over", "Under"), p)]
+    if totals:
+        markets.append({"key": "totals", "outcomes": totals})
+    for m, key, names in ((DNB, "draw_no_bet", (home, away)), (BTTS, "btts", ("Yes", "No")),
+                          (DOUBLE, "double_chance", ("1X", "12", "X2"))):
+        if p := _prices(book, m):
+            markets.append({"key": key, "outcomes": [{"name": n, "price": x} for n, x in zip(names, p)]})
     return {"key": name, "markets": markets} if markets else None
 
 def board(codes, start, hours):
