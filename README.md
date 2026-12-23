@@ -20,14 +20,10 @@ Windows PowerShell, inside this folder:
     setx ODDS_API_KEY "your-key"     # then open a new window
     python test_paperbook.py
 
-Colab:
-
-    !unzip -o AI_DAFA.zip
-    from google.colab import drive, userdata; drive.mount('/content/drive')
-    import os
-    os.environ['ODDS_API_KEY'] = userdata.get('ODDS_API_KEY')
-    os.environ['PAPERBOOK_DIR'] = '/content/drive/MyDrive/paperbook'
-    !python AI_DAFA/paper.py signals
+Colab: open [AI_DAFA.ipynb](https://colab.research.google.com/github/suryatejacr7/quantpitch-engine/blob/main/AI_DAFA.ipynb)
+and run cells 1 to 5. It reads the odds the daily job in quantpitch-ledger saved and uses no credits.
+`sync.py` copies the newest code to Drive first. It backs up files you edited there, and it sends edits
+to a separate branch, so an old copy on Drive can't overwrite newer code.
 
 ## Commands
     python paper.py signals                      # 10 core leagues + UCL UEL SC0 B1, fixtures in 36h
@@ -53,14 +49,8 @@ Phone alerts: install the ntfy app, subscribe to a long made-up topic name, and 
 `NTFY_TOPIC` (`setx NTFY_TOPIC "your-name"` on Windows, then open a new window). Anyone who knows the
 name can read the alerts, so do not put it in this repository.
 
-In Colab, save the name as a secret called `NTFY_TOPIC` and run this in place of the live board cell.
-Alerts stop when Colab disconnects, so keep the tab open:
-
-    import os
-    from google.colab import userdata
-    os.environ["NTFY_TOPIC"] = userdata.get("NTFY_TOPIC")
-    !python3 -u /content/drive/MyDrive/AI_DAFA/star_board.py --test
-    !python3 -u /content/drive/MyDrive/AI_DAFA/star_board.py --watch 60
+In Colab, save the name as a secret called `NTFY_TOPIC`; cell 5 of the notebook uses it. Alerts stop when
+Colab disconnects, so keep the tab open.
 
 A star is *verified* when its estimated chance is at least 70% and it is still on at the next scan with
 the same score. The estimate comes from `star_record.json`: 1,951 matches (Oct to Dec 2026) replayed

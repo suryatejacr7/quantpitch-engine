@@ -205,7 +205,7 @@ def test_model_track_only_logged_when_model_has_weight(tmp_path, monkeypatch, ca
     out = capsys.readouterr().out
     assert "model weight 30% (1X2)" in out and "| model 52/25/23" in out
     import shortlist
-    assert [(r["home"], r["h"]) for r in shortlist.parse_today_board(out)] == [("Arsenal", 2.3)]
+    assert [(r["home"], r["h"]) for r in shortlist.saved_fixtures(24)] == [("Arsenal", 2.3)]
 
 
 def test_espn_is_asked_by_month_not_by_range(monkeypatch):
