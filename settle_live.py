@@ -15,9 +15,8 @@ SLUG_MAP = {
     "MLS": "usa.1", "JPN": "jpn.1", "AUS": "aus.1",
 }
 try:
-    from core import LEAGUES as _CORE_LEAGUES
-    for _code, (_, _slug) in _CORE_LEAGUES.items():
-        SLUG_MAP[_code] = _slug
+    from core import LIVE_LEAGUES
+    SLUG_MAP.update(LIVE_LEAGUES)
 except Exception:
     pass
 

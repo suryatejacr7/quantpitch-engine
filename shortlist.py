@@ -107,19 +107,20 @@ def upsert_live_watch(new_entries):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     no_fetch = "--no-fetch" in sys.argv
+    every_league = ["--extra"] if "--all" in sys.argv else []   # adds JPN AUS KSA and domestic cups
     hours = args[0] if args else "24"
 
     fixtures = {}  # key -> dict
     if not no_fetch:
-        cmd = [sys.executable, str(APP / "paper.py"), "signals", "--extra", "--hours", hours]
+        cmd = [sys.executable, str(APP / "paper.py"), "signals", *every_league, "--hours", hours]
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             print("ERROR: paper.py signals failed:\n" + (res.stderr or res.stdout), file=sys.stderr)
             sys.exit(res.returncode)
         out = res.stdout
         if any(err in out for err in ("Odds API error", "Odds API unreachable")):
-            print("ERROR: Odds API failure:\n" + out, file=sys.stderr)
-            sys.exit(1)
+            print("[!] Odds API problem: some leagues are missing or show older saved prices.\n"
+                  + "\n".join(l for l in out.splitlines() if l.startswith("[!]")), file=sys.stderr)
 
         for b in re.split(r"\n(?=[A-Z0-9]{2,6} \| )", out):
             lines = [l.strip() for l in b.strip().splitlines() if l.strip()]

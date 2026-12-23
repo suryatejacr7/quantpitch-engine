@@ -4,7 +4,7 @@ Research tool. It places no bets and suggests no stakes.
 
 ## Leagues
 - Core (modelled): E0 D1 SP1 I1 F1 E1 D2 N1 P1 T1
-- Extra (no model; radar and Pinnacle price check): UCL UEL SC0 B1 JPN AUS
+- Extra (no model; radar and Pinnacle price check): UCL UEL SC0 B1 JPN AUS KSA EFL CDR CIT
 
 ## Backtest (July 2022 to Sept 2026, 13,586 matches, walk-forward)
 Log loss, lower is better: 1X2 model 0.993 vs bookmaker 0.975. The model is worse than the
@@ -30,15 +30,45 @@ Colab:
     !python AI_DAFA/paper.py signals
 
 ## Commands
-    python paper.py signals                      # 10 core leagues with fixtures in 36h
+    python paper.py signals                      # 10 core leagues + UCL UEL SC0 B1, fixtures in 36h
     python paper.py signals --leagues E0,SP1 --hours 12
-    python paper.py signals --extra              # add the 6 extra leagues
+    python paper.py signals --extra              # every league: adds JPN AUS KSA EFL CDR CIT
     python paper.py close                        # within 45 min of kickoffs
     python paper.py settle
     python paper.py report
+    python paper.py merge --file other.csv       # fold another ledger in; settled rows win
     python paper.py alerts
     python paper.py log-live                     # lists alerts and prompts
     python paper.py log-live --id 3 --odds 1.85 --market dnb --score 0-1
+
+## Live board with phone alerts
+    python star_board.py --watch 60              # live board + verified section + notifications
+    python star_board.py --watch 60 --verified-only
+    python star_board.py --test                  # test notification
+    python star_board.py --check-leagues         # which leagues publish live stats
+
+Free: it reads ESPN and never calls The Odds API. `live_board.py` still runs on its own, unchanged.
+
+Phone alerts: install the ntfy app, subscribe to a long made-up topic name, and set the same name as
+`NTFY_TOPIC` (`setx NTFY_TOPIC "your-name"` on Windows, then open a new window). Anyone who knows the
+name can read the alerts, so do not put it in this repository.
+
+In Colab, save the name as a secret called `NTFY_TOPIC` and run this in place of the live board cell.
+Alerts stop when Colab disconnects, so keep the tab open:
+
+    import os
+    from google.colab import userdata
+    os.environ["NTFY_TOPIC"] = userdata.get("NTFY_TOPIC")
+    !python3 -u /content/drive/MyDrive/AI_DAFA/star_board.py --test
+    !python3 -u /content/drive/MyDrive/AI_DAFA/star_board.py --watch 60
+
+A star is *verified* when its estimated chance is at least 70% and it is still on at the next scan with
+the same score. The estimate comes from `star_record.json`: 1,951 matches (Oct to Dec 2026) replayed
+minute by minute with `replay.py`. With the record learnt before 22 Nov only, verified stars from then on
+won 91 of 111 (82%). All 111 were `OPEN_GAME` (one more goal), which an ordinary match lands about 75% of
+the time from the same minutes. The 70% limit was chosen with those same matches in view, so expect a
+little less. Live odds were not available, so none of this shows a profit: only bet at or above the
+minimum odds shown.
 
 ## Reading the output
 - **Min odds (+3% EV)**: 3% above the value implied by Pinnacle's margin-free price. It is a price
@@ -47,10 +77,16 @@ Colab:
   DOMINANT_FAVORITE = top 5 rating, at least 0.25 above the opponent, level or 0-1 down, on top in
   shots on target and corners. Needs `ratings_cache.json` (written by `signals`).
 
+- **Board**: H/D/A %, O2.5 and TOP LEAN are market prices without margin while the model weight is 0%.
+  xG, BTTS and `model` come from the model alone. The `model` track is not logged at 0% weight,
+  because it would repeat the `line` bets.
+
 ## Settlement
 - Core leagues: football-data.co.uk results.
-- Extra leagues: Odds API scores (2 credits per league). Only covers the last 3 days, so settle soon.
+- Anything still open: free ESPN scores, then Odds API scores (2 credits per league, last 3 days only).
   In cup knockouts check the score is the 90-minute one.
+- Closing price (CLV): Pinnacle closing from football-data, or the market-average closing when that is
+  missing (all of 2026-27). Free, core leagues only. `close` is optional and costs credits.
 - Live: ESPN full-time score. A "next goal" row where both teams scored later needs
   `log-live --mark N --result won|lost`.
 
