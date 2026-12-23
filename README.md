@@ -33,6 +33,9 @@ prices for them are missing or rarely passed the rule. They keep the older rule 
 Cups and extra leagues use the price with general corrections only, and were not part of the test: they need the
 2% margin and always get the small stake.
 
+**Two prices that disagree:** no bet and no place in the likely list when Dafabet and Pinnacle, margins removed, are more than 8 points
+apart. That happened for 2 in 10,000 past prices, so one of them is probably out of date, often after team news.
+
 ## Stakes and the tier ladder
 Stakes are a share of the current bankroll: main (wins at 60%+ in the ten tested leagues) / small (all other bets).
 Level 1: 3% / 1.5%. Level 2: 4% / 2% after 50 finished picks. Level 3: 5% / 2.5% after 100. Level 4: 7% / 3.5% after 200.

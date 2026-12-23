@@ -42,11 +42,11 @@ def test_closing_value_of_a_bet_with_refund():
 
 
 def test_goals_come_last_but_are_still_shown_when_alone():
-    more = {"book": {"dnb": [1.5, 3.0], "dc": [1.2, 1.2, 1.7], "ou": {"2.5": [2.3, 1.6]}}, "fair": {}}
+    more = {"book": {"dnb": [1.5, 3.0], "dc": [1.2, 1.2, 1.7], "ou": {"2.5": [2.1, 1.75]}}, "fair": {}}
     r = row(odds_h="2.06", p_o25="0.5", more=json.dumps(more))
     verdict, text = paper.advice(r)
     assert verdict == "BET" and text.startswith("Arsenal to win.")
-    assert "Also passes: Over 2.5 goals, saved price 2.30" in text
+    assert "Also passes: Over 2.5 goals, saved price 2.10" in text
     assert paper.advice({**r, "odds_h": "1.5"})[1].startswith("Over 2.5 goals.")
 
 
