@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 
 import paper
-from core import CORE, LEAGUES
+from core import CORE, LEAGUES, ODDS_LEAGUES
 
 WINDOW = (20, 75)
 ALERT_FIELDS = ["alert_id", "created_utc", "league", "event_id", "type", "team", "side", "home", "away",
@@ -158,12 +158,12 @@ def scan(codes, get=get_json, workers=24):
     """Fetch scoreboards then live summaries in parallel. -> (matches, live_count, problems)."""
     url = paper.ESPN_URL
     with ThreadPoolExecutor(workers) as pool:
-        boards = list(pool.map(lambda c: get(f"{url}/{LEAGUES[c][1]}/scoreboard"), codes))
+        boards = list(pool.map(lambda c: get(f"{url}/{ODDS_LEAGUES[c][1]}/scoreboard"), codes))
         problems = [f"{c}: scoreboard failed" for c, b in zip(codes, boards) if b is None]
         live = [(c, e) for c, b in zip(codes, boards) if b for e in b.get("events", [])
                 if e.get("status", {}).get("type", {}).get("state") == "in"]
         inside = [(c, e) for c, e in live if WINDOW[0] <= minute_of(e["status"]) <= WINDOW[1]]
-        sums = list(pool.map(lambda x: get(f"{url}/{LEAGUES[x[0]][1]}/summary", {"event": x[1]["id"]}), inside))
+        sums = list(pool.map(lambda x: get(f"{url}/{ODDS_LEAGUES[x[0]][1]}/summary", {"event": x[1]["id"]}), inside))
     matches = []
     for (c, e), s in zip(inside, sums):
         m = parse_live(c, e, s) if s else None

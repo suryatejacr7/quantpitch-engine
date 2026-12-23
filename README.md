@@ -83,12 +83,22 @@ minimum odds shown.
 
 ## Settlement
 - Core leagues: football-data.co.uk results.
-- Anything still open: free ESPN scores, then Odds API scores (2 credits per league, last 3 days only).
+- Anything still open: free ESPN scores, then the source that priced the bet, last 3 days only
+  (The Odds API: 2 credits per league. OddsPapi: 1 request per match).
   In cup knockouts check the score is the 90-minute one.
 - Closing price (CLV): Pinnacle closing from football-data, or the market-average closing when that is
   missing (all of 2026-27). Free, core leagues only. `close` is optional and costs credits.
 - Live: ESPN full-time score. A "next goal" row where both teams scored later needs
   `log-live --mark N --result won|lost`.
+
+## Second odds source (optional)
+Set `ODDS_API_KEY_2` to an OddsPapi key (oddspapi.io, free: 250 pre-match requests a month) and `signals`:
+- takes Pinnacle and **Dafabet** prices from OddsPapi, so a `line` bet is one Dafabet itself offers;
+- covers every league, plus Indonesia (`IDN`) and Brazil (`BRA`);
+- asks The Odds API only for leagues OddsPapi could not price.
+
+One run costs 1 request, plus 2 per 5 leagues playing. It stops by itself before the monthly limit.
+Without the key, everything works as before.
 
 ## Quota
 Fixture check is free (ESPN, with the Odds API events list as backup). Each league with fixtures

@@ -27,7 +27,8 @@ import numpy as np
 import pandas as pd
 import requests
 
-from core import CORE, EXTRA, HERE, LEAGUES, PRIORITY, DixonColes, blend, devig, ev, kelly, load_matches
+import oddspapi
+from core import CORE, HERE, ODDS_LEAGUES, PRIORITY, DixonColes, blend, devig, ev, kelly, load_matches
 
 IST = timezone(timedelta(hours=5, minutes=30))
 DATA_DIR = Path(os.environ.get("PAPERBOOK_DIR", HERE))
@@ -257,7 +258,7 @@ def espn_events(slug, start, end):
 def has_fixture(code, hours, at=None):
     """Free check before spending quota. ESPN first, the free Odds API events list as backup."""
     at = at or now()
-    sport, slug = LEAGUES[code]
+    sport, slug = ODDS_LEAGUES[code]
     end = at + timedelta(hours=hours)
     inside = lambda s: at < iso(s) <= end
     try:
@@ -272,11 +273,12 @@ def has_fixture(code, hours, at=None):
 def pick_leagues(args):
     if args.leagues:
         codes = [c.strip().upper() for c in args.leagues.split(",") if c.strip()]
-        bad = [c for c in codes if c not in LEAGUES]
+        bad = [c for c in codes if c not in ODDS_LEAGUES]
         if bad:
-            raise SystemExit(f"Unknown league codes {bad}. Valid: {', '.join(LEAGUES)}")
+            raise SystemExit(f"Unknown league codes {bad}. Valid: {', '.join(ODDS_LEAGUES)}")
         return codes
-    return list(LEAGUES) if args.extra else list(PRIORITY)
+    # OddsPapi charges per 5 leagues, so with its key every league is worth asking for
+    return list(ODDS_LEAGUES) if args.extra or oddspapi.enabled() else list(PRIORITY)
 
 def min_odds(fair):
     """Lowest price giving TARGET_EV against no-vig 1X2 probabilities (H, D, A)."""
@@ -359,7 +361,8 @@ def shrunk_model_probs(mp, base, market, weights):
 # ---------------------------------------------------------------- commands
 def signals(args):
     codes = pick_leagues(args)
-    api_key()
+    if not oddspapi.enabled():
+        api_key()
     min_o = getattr(args, "min_odds", MIN_ODDS)
     max_o = getattr(args, "max_odds", MAX_ODDS)
     d, models = None, {}
@@ -369,16 +372,23 @@ def signals(args):
         if (pd.Timestamp.today() - d.date.max()).days > 14:
             print("[!] Newest result is over 14 days old. Ratings are stale (normal only in off-season).")
         models = fit_models(d, codes)     # free: cache all of them for the live radar
+    # OddsPapi first when its key is set. The Odds API then covers only what is missing.
+    board, ask = oddspapi.board(codes, now(), args.hours) if oddspapi.enabled() else ({}, codes)
+    wanted = codes if args.leagues or args.extra else PRIORITY
+    ask = [c for c in ask if ODDS_LEAGUES[c][0] and c in wanted and os.environ.get("ODDS_API_KEY")]
     with ThreadPoolExecutor(16) as pool:
-        flags = list(pool.map(lambda c: has_fixture(c, args.hours), codes))
-    active = [c for c, f in zip(codes, flags) if f]
-    idle = [c for c, f in zip(codes, flags) if not f]
+        flags = list(pool.map(lambda c: has_fixture(c, args.hours), ask))
+    ask = [c for c, f in zip(ask, flags) if f]
+    active = [c for c in codes if c in board or c in ask]
+    idle = [c for c in codes if c not in active]
     print(f"Fixtures in next {args.hours}h: {', '.join(active) or 'none'}"
           + (f" | skipped, no quota used: {', '.join(idle)}" if idle else ""))
-    print(f"Estimated cost: {2 * len(active)} credits | Odds filter: {min_o:.2f}-{max_o:.2f}")
+    print(f"Odds API cost: {2 * len(ask)} credits | Odds filter: {min_o:.2f}-{max_o:.2f}")
     weights = json.loads((HERE / "weights.json").read_text())
     ledger = read_ledger()
-    have = {(r["track"], r["event_id"], r["market"], r["selection"]) for r in ledger}
+    # by match, not event id: the two odds sources give the same match different ids
+    same_bet = lambda r: (r["track"], r["league"], r["kickoff_utc"][:10], norm(r["home"]), norm(r["away"]), r["market"])
+    have = {same_bet(r) for r in ledger}
     used = {}
     for r in ledger:
         day = (r["track"], r["kickoff_utc"][:10])
@@ -387,14 +397,15 @@ def signals(args):
     for lg in active:
         model = models.get(lg)
         mapper = team_mapper(set(model.idx)) if model else None
-        for e in sorted(fetch_odds(LEAGUES[lg][0]), key=lambda e: e["commence_time"]):
+        events = board[lg] if lg in board else fetch_odds(ODDS_LEAGUES[lg][0])
+        for e in sorted(events, key=lambda e: e["commence_time"]):
             ko = iso(e["commence_time"])
             if not now() < ko <= now() + timedelta(hours=args.hours):
                 continue
             markets = parse_event(e)
             if not markets:
                 continue
-            home, away, p, loggable = e["home_team"], e["away_team"], None, lg in EXTRA
+            home, away, p, loggable = e["home_team"], e["away_team"], None, lg not in CORE
             if model:
                 h, a = mapper(home), mapper(away)
                 unmatched |= {f"{lg}: {n}" for n, m in ((home, h), (away, a)) if not m}
@@ -446,9 +457,8 @@ def signals(args):
                                 "units": 1, "status": "open"})
     added = []
     for c in sorted(candidates, key=lambda c: -c["ev"]):
-        k, day = (c["track"], c["event_id"], c["market"], c["selection"]), (c["track"], c["kickoff_utc"][:10])
-        same = any(x[:3] == k[:3] for x in have)
-        if not same and used.get(day, 0) < DAILY_CAP_UNITS:
+        k, day = same_bet(c), (c["track"], c["kickoff_utc"][:10])
+        if k not in have and used.get(day, 0) < DAILY_CAP_UNITS:
             have.add(k)
             used[day] = used.get(day, 0) + 1
             added.append(c)
@@ -544,7 +554,13 @@ def close(args):
     if not due:
         return print(f"No open signals kicking off in the next {args.minutes} minutes.")
     for lg in {r["league"] for r in due}:
-        events = {e["id"]: e for e in fetch_odds(LEAGUES[lg][0])}
+        lg_rows = [r for r in due if r["league"] == lg]
+        found = []
+        if oddspapi.enabled() and any(oddspapi.owns(r["event_id"]) for r in lg_rows):
+            found += oddspapi.board([lg], now(), args.minutes / 60)[0].get(lg, [])
+        if ODDS_LEAGUES[lg][0] and not all(oddspapi.owns(r["event_id"]) for r in lg_rows):
+            found += fetch_odds(ODDS_LEAGUES[lg][0])
+        events = {e["id"]: e for e in found}
         for r in [r for r in due if r["league"] == lg]:
             e = events.get(r["event_id"])
             if not e or iso(e["commence_time"]) <= now():
@@ -606,7 +622,7 @@ def mark(r, result):
 def espn_final(code, event_id):
     """(home, away) full-time score, or None if not final or decided after 90 minutes."""
     try:
-        r = requests.get(f"{ESPN_URL}/{LEAGUES[code][1]}/summary", params={"event": event_id}, timeout=8)
+        r = requests.get(f"{ESPN_URL}/{ODDS_LEAGUES[code][1]}/summary", params={"event": event_id}, timeout=8)
         comp = r.json()["header"]["competitions"][0]
         if comp["status"]["type"]["name"] not in ("STATUS_FULL_TIME", "STATUS_FINAL"):
             return None
@@ -628,7 +644,7 @@ def _team_keys(names, aliases):
 
 def espn_scoreboard_scores(code, start_dt, end_dt):
     """Free ESPN fallback: list of (kickoff_dt, home_keys, away_keys, hg, ag) for finished games."""
-    slug = LEAGUES[code][1]
+    slug = ODDS_LEAGUES[code][1]
     aliases = _load_aliases()
     out = []
     try:
@@ -683,7 +699,7 @@ def settle(args):
     # 2. Free ESPN scoreboard for any still-open CORE + EXTRA rows (>2h post-kickoff)
     cutoff = cur - timedelta(hours=SETTLE_WAIT_HOURS)
     espn_due = [r for r in due if r["status"] == "open" and r["track"] != "live"
-                and r["league"] in LEAGUES and iso(r["kickoff_utc"]) <= cutoff]
+                and r["league"] in ODDS_LEAGUES and iso(r["kickoff_utc"]) <= cutoff]
     if espn_due:
         aliases = _load_aliases()
         for lg in sorted({r["league"] for r in espn_due}):
@@ -701,13 +717,23 @@ def settle(args):
                                                      ch=None, cd=None, ca=None, co=None, cu=None))
                     n += 1
 
-    # 3. Last resort, 2 credits per league: The Odds API /scores (strict event_id match) for CORE + EXTRA
+    # 3. Last resort, paid: scores from whichever odds source priced the bet (strict event_id match)
     recent_floor = cur - timedelta(days=3)
-    odds_due = [r for r in due if r["status"] == "open" and r["track"] != "live"
-                and r["league"] in LEAGUES and recent_floor <= iso(r["kickoff_utc"]) <= cutoff]
+    unscored = [r for r in due if r["status"] == "open" and r["track"] != "live"
+                and r["league"] in ODDS_LEAGUES and recent_floor <= iso(r["kickoff_utc"]) <= cutoff]
+    if oddspapi.enabled():     # 1 request per match, for bets priced by OddsPapi
+        finals = {}
+        for r in [r for r in unscored if oddspapi.owns(r["event_id"])]:
+            if r["event_id"] not in finals:
+                finals[r["event_id"]] = oddspapi.final_score(r["event_id"])
+            if finals[r["event_id"]]:
+                hg, ag = finals[r["event_id"]]
+                settle_row(r, argparse.Namespace(hg=hg, ag=ag, ch=None, cd=None, ca=None, co=None, cu=None))
+                n += 1
+    odds_due = [r for r in unscored if not oddspapi.owns(r["event_id"]) and ODDS_LEAGUES[r["league"]][0]]
     if odds_due and os.environ.get("ODDS_API_KEY"):
         for lg in sorted({r["league"] for r in odds_due}):
-            scores = {e["id"]: e for e in odds_get(f"{LEAGUES[lg][0]}/scores", daysFrom=3) or []}
+            scores = {e["id"]: e for e in odds_get(f"{ODDS_LEAGUES[lg][0]}/scores", daysFrom=3) or []}
             for r in [r for r in odds_due if r["league"] == lg and r["status"] == "open"]:
                 e = scores.get(r["event_id"])
                 if not e or not e.get("completed") or not e.get("scores"):
