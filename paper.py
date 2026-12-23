@@ -116,6 +116,7 @@ SLATE_FIELDS = [
     "p_h", "p_d", "p_a", "p_1x", "p_x2", "p_o25", "p_btts",
     "odds_h", "odds_d", "odds_a", "odds_o25", "odds_u25",
     "lean", "lean_p", "lean_odds", "flags", "model_h", "model_d", "model_a", "more",
+    "event_id", "f_h", "f_d", "f_a",        # f_*: the forecast, filled in by picks.py
 ]
 
 def read_slate():
@@ -455,7 +456,7 @@ def signals(args):
                     home, away, loggable = h, a, True
                     if model.ready(h, a):
                         p = model.predict(h, a)
-            slate_new.append(_build_slate_row(lg, ko, home, away, p, markets, weights, parse_more(e)))
+            slate_new.append({**_build_slate_row(lg, ko, home, away, p, markets, weights, parse_more(e)), "event_id": e["id"]})
             if loggable:        # the other bet types and goal lines, by the same rule as the line track
                 for o in options(slate_new[-1]):
                     if (o["market"] not in ("1x2", "ou25") and o["tested"] and min_o <= o["price"] <= max_o
@@ -729,7 +730,7 @@ def today(args):
     rows = read_ledger()
     bankroll = float(getattr(args, "bankroll", DEFAULT_BANKROLL))
     k_frac = float(getattr(args, "kelly_frac", DEFAULT_KELLY_FRAC))
-    open_rows = [r for r in rows if r["status"] == "open" and r["track"] != "live"]
+    open_rows = [r for r in rows if r["status"] == "open" and r["track"] in ("model", "line")]
     upcoming = sorted([r for r in open_rows if iso(r["kickoff_utc"]) > cur], key=lambda r: r["kickoff_utc"])
     past_open = len(open_rows) - len(upcoming)
     if not upcoming:

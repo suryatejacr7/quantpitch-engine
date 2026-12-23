@@ -2,6 +2,36 @@
 
 Research tool. It places no bets and suggests no stakes.
 
+## Daily picks (AI_DAFA 3)
+    python picks.py nightly                  # after `signals`: forecast, paper log, PICKS.md, phone message
+    python picks.py show --bankroll 3100     # the same picks again, no odds requests
+    python forecast.py test                  # season-by-season test, writes forecast_report.json
+    python forecast.py train                 # relearn from cache/, writes forecast.json
+
+`forecast.py` starts from Pinnacle's margin-free price and corrects it with recent form (results against the
+odds, shots, shots on target, corners, rest). It learns mostly from where the price ended up at kickoff.
+`picks.py` turns that into at most one bet per match: **BET**, **LEAN** (no stake) or **SKIP**, each with its lowest price.
+
+Tested season by season, 2019-20 to December 2026, always learning on earlier seasons only (26,595 matches):
+
+| | Before-kickoff price | This forecast | Closing price |
+|---|---|---|---|
+| Log loss, 2023-24 on (not used to choose settings) | 0.97417 | **0.97390** | 0.97112 |
+
+It is the first version here that is not worse than the bookmaker, but the gain is small. At one bookmaker's prices (Bet365,
+as past Dafabet prices are not available), wins at 1.20 to 2.20:
+
+| Rule | Bets | Won | Profit per bet |
+|---|---|---|---|
+| Every side | 18,315 | 56% | -3.7% (±1.3) |
+| BET | 490 | 67% | +3.1% (±6.8) |
+| LEAN | 2,966 | 64% | -0.2% (±2.8) |
+
+The BET profit could be luck. Taking the best price among all bookmakers did better on far more bets:
++2.7% (±1.8) over 14,573, before any stake limits. Draw No Bet, Double Chance, BTTS and goals picks have no such test, because old
+prices for them are missing or rarely passed the rule. They keep the older rule (2% over Pinnacle) and a small stake.
+Cups and extra leagues use the price with general corrections only.
+
 ## Leagues
 - Core (modelled): E0 D1 SP1 I1 F1 E1 D2 N1 P1 T1
 - Extra (no model; radar and Pinnacle price check): UCL UEL SC0 B1 JPN AUS KSA EFL CDR CIT

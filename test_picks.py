@@ -1,0 +1,103 @@
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import forecast
+import paper
+import picks
+
+SOON = (datetime.now(timezone.utc) + timedelta(hours=5)).isoformat()
+
+
+def row(**x):
+    return {"kickoff_utc": SOON, "league": "UCL", "home": "Arsenal", "away": "Leeds", "flags": "", "event_id": "id1",
+            "p_h": "0.65", "p_d": "0.2", "p_a": "0.15", "f_h": "0.65", "f_d": "0.2", "f_a": "0.15",
+            "odds_h": "1.55", "odds_d": "4.0", "odds_a": "6.0", **x}
+
+
+@pytest.fixture
+def games():
+    """Two seasons of six teams with random scores and prices."""
+    rng, rows = np.random.default_rng(3), []
+    for week in range(60):
+        order = rng.permutation(6)
+        for home, away in order.reshape(3, 2):
+            now, close = rng.dirichlet([12, 7, 9]), rng.dirichlet([12, 7, 9])
+            stats = dict(zip(("hg", "ag", "hst", "ast", "hs", "as_", "hc", "ac"), rng.poisson([1.5, 1.2, 5, 4, 13, 11, 5, 4])))
+            rows.append({"league": "E0", "season": "2425" if week < 30 else "2526", "home": f"T{home}", "away": f"T{away}",
+                         "date": pd.Timestamp("2025-01-04") + pd.Timedelta(days=7 * week), **stats,
+                         **dict(zip(("h", "d", "a"), now)), **dict(zip(("ch", "cd", "ca"), close))})
+    return pd.DataFrame(rows).astype({k: float for k in ("hg", "ag")})
+
+
+def test_forecast_never_uses_a_match_or_anything_after_it(games):
+    before = forecast.features(games)
+    changed = games.copy()
+    changed.loc[90:, ["hg", "ag", "hst", "ast", "hs", "as_", "hc", "ac"]] = 9.0
+    pd.testing.assert_frame_equal(before.loc[:92], forecast.features(changed).loc[:92])      # 90 to 92 are one matchday
+    assert not before.loc[95:].equals(forecast.features(changed).loc[95:])
+
+
+def test_upcoming_match_gets_the_same_forecast_as_in_the_test(games, tmp_path, monkeypatch):
+    model = forecast.fit(games, forecast.features(games))
+    monkeypatch.setattr(forecast, "WEIGHTS", tmp_path / "w.json")
+    forecast.WEIGHTS.write_text(__import__("json").dumps(model))
+    past, new = games[:-3], games[-3:]
+    live = forecast.upcoming(new[["league", "date", "home", "away", "h", "d", "a"]].to_dict("records"), past)
+    np.testing.assert_allclose(live, forecast.predict(model, new, forecast.features(games).loc[new.index]))
+    np.testing.assert_allclose(live.sum(1), 1)
+
+
+def test_saved_weights_barely_move_a_match_without_history():
+    p = forecast.upcoming([{"league": "TKC", "date": "2026-12-23", "home": "X", "away": "Y", "h": 0.6, "d": 0.22, "a": 0.18}])[0]
+    assert np.abs(p - [0.6, 0.22, 0.18]).max() < 0.01
+
+
+def test_grades_and_lowest_price():
+    grade, o = picks.choose(row())
+    assert (grade, o["name"], o["low"]) == ("BET", "Arsenal to win", 1.54)
+    assert picks.choose(row(odds_h="1.54"))[0] == "BET"
+    assert picks.choose(row(odds_h="1.52"))[0] == "LEAN"
+    assert picks.choose(row(odds_h="1.50"))[0] == "SKIP"
+    assert picks.choose(row(odds_h="2.60"))[0] == "SKIP"        # outside the tested prices, probably a mistake
+    assert picks.choose(row(flags="no Pinnacle 1X2", f_h=""))  == ("SKIP", None)
+
+
+def test_goals_only_when_no_other_type_fits():
+    more = '{"book":{"ou":{"3":[2.1,1.8]}},"fair":{"ou":{"3":[0.52,0.48]}}}'
+    assert picks.choose(row(more=more))[1]["bet"] == "Win"
+    grade, o = picks.choose(row(more=more, odds_h="1.40"))
+    assert (grade, o["name"]) == ("BET", "Over 3 goals")
+    assert "Exactly 3 goals returns the stake" in picks._checks(row(), o)
+    quarter = lambda side: picks._checks(row(), {"bet": "Goals", "market": "ou2.75", "selection": side})
+    assert "3 goals wins half" in quarter("O") and "3 goals loses half" in quarter("U")
+    assert paper.bet_result("ou2.75", "O", 2, 1) == 0.5 and paper.bet_result("ou2.75", "U", 2, 1) == -0.5
+    assert paper.bet_result("ou2.25", "O", 1, 1) == -0.5 and paper.bet_result("ou2.25", "U", 1, 1) == 0.5
+    low = lambda side: picks._checks(row(), {"bet": "Goals", "market": "ou2.25", "selection": side})
+    assert "2 goals loses half" in low("O") and "2 goals wins half" in low("U")
+
+
+def test_at_most_four_stakes_a_day():
+    day = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT10:00:00+00:00")
+    rows = picks.card([row(home=f"T{i}", kickoff_utc=day) for i in range(6)], paper.now())
+    assert [x[3] for x in rows] == [picks.STAKE] * 4 + [0, 0]
+
+
+def test_nightly_logs_once_writes_the_page_and_settles(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(paper, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(paper, "LEDGER", tmp_path / "ledger.csv")
+    monkeypatch.delenv("NTFY_TOPIC", raising=False)
+    paper.write_slate([row(), row(home="Porto", away="Braga", odds_h="1.52", event_id="id2"),
+                       row(league="TKC", home="A", away="B", odds_h="1.52", event_id="id3")])
+    picks.nightly(3100), picks.nightly(3100)
+    ledger = paper.read_ledger()
+    assert [(r["track"], r["home"]) for r in ledger] == [("pick", "Arsenal"), ("lean", "Porto")]     # no paid scores for leans
+    page = (tmp_path / "PICKS.md").read_text(encoding="utf-8")
+    assert "Arsenal to win" in page and "₹60" in page and "1 open" in page
+    assert paper.read_slate()[0]["f_h"] and paper.read_slate()[0]["event_id"] == "id1"
+    paper.settle_row(ledger[0], pd.Series({"hg": 2, "ag": 0, "ch": 1.5, "cd": 4.2, "ca": 7.0}))
+    assert ledger[0]["status"] == "won" and ledger[0]["clv"]
+    paper.today(type("A", (), {"bankroll": 3100, "kelly_frac": 0.25})())
+    assert "UPCOMING CARD" not in capsys.readouterr().out.split("How the picks")[-1]      # not mixed into the old card
