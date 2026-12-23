@@ -62,18 +62,24 @@ def add_forecast(slate, past=None):
         for r, p in zip(todo, forecast.upcoming(rows, past)):
             r["f_h"], r["f_d"], r["f_a"] = (round(float(v), 4) for v in p)
 
-def bets(r):
-    """Every bet on this match with its lowest price for BET, best type first."""
+def ready(slate):
+    """Add the forecast to rows saved before the nightly job made one."""
+    if missing := [r for r in slate if fair_price(r) and not r.get("f_h")]:
+        add_forecast(missing)
+
+def options(r):
+    """paper.options() with the forecast's chances and this module's lowest price for a win. No draws, no "either team"."""
     if not r.get("f_h"):
         return []
-    out = []
-    for o in paper.options({**r, "p_h": r["f_h"], "p_d": r["f_d"], "p_a": r["f_a"]}):
-        if not o["tested"] or o["name"] == "Draw" or o["selection"] == "12" or o["p"] < MIN_CHANCE:
-            continue
+    out = [o for o in paper.options({**r, "p_h": r["f_h"], "p_d": r["f_d"], "p_a": r["f_a"]}) if o["selection"] not in ("D", "12")]
+    for o in out:
         if o["bet"] == "Win" and r["league"] in CORE:
             o["low"] = math.ceil(100 / o["p"] - 1e-9) / 100
-        out.append(o)
-    return sorted(out, key=lambda o: paper.BETS.index(o["bet"]))
+    return out
+
+def bets(r):
+    """Every bet on this match with its lowest price for BET, best type first."""
+    return sorted((o for o in options(r) if o["tested"] and o["p"] >= MIN_CHANCE), key=lambda o: paper.BETS.index(o["bet"]))
 
 def choose(r):
     """-> (grade, bet) with grade BET, LEAN or SKIP. For SKIP the bet is the one closest to its lowest price, or None."""
@@ -226,6 +232,57 @@ def _checks(r, o):
         notes.append("Recent results disagree with the odds: check team news.")
     return " ".join(notes)
 
+def why_not(o):
+    """Why a match is a SKIP."""
+    if not o:
+        return "no usable price"
+    if o["gap"] > paper.BOOK_GAP:
+        return (f"check news: {o['name']} looks good at {o['price']:.2f}, but Dafabet and Pinnacle disagree by {100 * o['gap']:.0f} points, "
+                "so one price may be out of date")
+    return f"nearest is {o['name']} at {o['low']:.2f} or higher (" + (f"now {o['price']:.2f})" if o["price"] else "no price saved)")
+
+def advice(r, share=None, bankroll=0):
+    """(grade, plain words) for one match, the same decision as in Today's picks. Used by paper.py today and shortlist.py."""
+    grade, o = choose(r)
+    if grade == "SKIP":
+        return grade, why_not(o) + "."
+    chance = f"we make it {o['p']:.0%}, now {o['price']:.2f}"
+    if grade == "LEAN":
+        return grade, f"no stake. Only take {o['name']} at {o['low']:.2f} or higher ({chance})."
+    stake = "" if share is None else f" Suggested stake ₹{_rupees(share, bankroll):,.0f}." if share else " No stake: the daily or floor limit is reached."
+    checks = _checks(r, o)
+    return grade, f"{o['name']}, not below {o['low']:.2f} ({chance}).{stake}" + (f" {checks}" if checks else "")
+
+def lowest_prices(r):
+    """Each bet type in brief, likeliest side: lowest price worth taking, then the saved price."""
+    out, every = [], options(r)
+    for bet in paper.BETS:
+        side = [o for o in every if o["bet"] == bet]
+        if not side:
+            out.append(f"{bet}: no fair price")
+            continue
+        many = bet == "Goals" and any(o["price"] for o in side)     # many lines: the one nearest its lowest price
+        o = max(side, key=lambda o: o["price"] / o["low"] if many else o["p"])
+        saved = f"now {o['price']:.2f}" if o["price"] else "no price saved"
+        out.append(f"{o['name']} {o['low']:.2f} ({saved}{'' if o['tested'] else ', our estimate'})")
+    return " | ".join(out)
+
+def print_advice(slate, at, bankroll):
+    """Every match with the grade, lowest price and stake of Today's picks."""
+    ready(slate)
+    rows = card(slate, at, bankroll, *stakes(paper.read_ledger(), bankroll)[1:3])
+    count = lambda g: sum(x[0] == g for x in rows)
+    print(f"\n=== WHAT TO DO ({count('BET')} BET | {count('LEAN')} LEAN | {count('SKIP')} SKIP), the same as Today's picks ===")
+    print("Check the price on Dafabet before you bet. If it is below the lowest price shown, don't take it.")
+    print("'Lowest prices' covers Win, Draw No Bet, BTTS, Double Chance and Goals: the price to wait for, then the saved one.")
+    print("The 'Most likely to win' list is only in Today's picks.")
+    if not count("BET"):
+        print("No match is a bet at the saved prices. No bet is a normal result.")
+    for grade, _, r, share in rows:
+        print(f"\n{grade}: {r['home']} v {r['away']} ({r['league']}, {paper.iso(r['kickoff_utc']).astimezone(paper.IST):%d %b %H:%M} IST)"
+              f"\n   {advice(r, share, bankroll)[1]}\n   Lowest prices: {lowest_prices(r)}")
+    print("\nBET means the price is good compared with our forecast, not that it will win. This is still on paper trial.")
+
 def text(rows, bankroll, ledger, at, found=()):
     """The picks as Markdown."""
     level, main, small, after = stakes(ledger, bankroll)
@@ -259,9 +316,7 @@ def text(rows, bankroll, ledger, at, found=()):
     if by["SKIP"]:
         lines += [f"## Skip ({len(by['SKIP'])})", ""]
         for _, o, r, _ in by["SKIP"]:
-            why = (f"**check news:** {o['name']} looks good at {o['price']:.2f}, but Dafabet and Pinnacle disagree by {100 * o['gap']:.0f} points, "
-                   "so one price may be out of date" if o and o["gap"] > paper.BOOK_GAP else f"nearest is {o['name']} at {o['low']:.2f} or higher (" + (f"now {o['price']:.2f})" if o["price"] else "no price saved)")
-                   if o else "no usable price")
+            why = why_not(o)
             lines.append(f"- {title(r)}, {when(r)}: {why}")
         lines.append("")
     live = [(r, h) for _, _, r, _ in rows if (h := half_time(r))]
@@ -352,8 +407,7 @@ def nightly(bankroll):
 
 def show(bankroll):
     slate = paper.read_slate()
-    if any(fair_price(r) and not r.get("f_h") for r in slate):
-        add_forecast([r for r in slate if not r.get("f_h")])        # saved before the nightly job made forecasts
+    ready(slate)
     at, ledger = paper.now(), paper.read_ledger()
     print(text(card(slate, at, bankroll, *stakes(ledger, bankroll)[1:3]), bankroll, ledger, at, likely(slate, at)))
 
