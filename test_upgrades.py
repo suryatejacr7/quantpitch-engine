@@ -206,3 +206,15 @@ def test_model_track_only_logged_when_model_has_weight(tmp_path, monkeypatch, ca
     assert "model weight 30% (1X2)" in out and "| model 52/25/23" in out
     import shortlist
     assert [(r["home"], r["h"]) for r in shortlist.parse_today_board(out)] == [("Arsenal", 2.3)]
+
+
+def test_espn_is_asked_by_month_not_by_range(monkeypatch):
+    asked = []
+
+    class Reply:
+        raise_for_status = staticmethod(lambda: None)
+        json = staticmethod(lambda: {"events": []})
+
+    monkeypatch.setattr(paper.requests, "get", lambda url, params, **kw: asked.append(params["dates"]) or Reply())
+    paper.espn_events("eng.1", datetime(2026, 12, 30), datetime(2027, 1, 2))
+    assert asked == ["202612", "202701"]

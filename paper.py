@@ -243,6 +243,17 @@ def odds_get(path, **params):
 def fetch_odds(sport):
     return odds_get(f"{sport}/odds", regions="eu", markets="h2h,totals", oddsFormat="decimal") or []
 
+def espn_events(slug, start, end):
+    """Scoreboard events for every month touched. ESPN answers 400 to date ranges, so ask by month."""
+    months = pd.period_range(f"{start:%Y-%m}", f"{end:%Y-%m}", freq="M")
+    events = []
+    for month in months:
+        r = requests.get(f"{ESPN_URL}/{slug}/scoreboard", timeout=10,
+                         params={"dates": month.strftime("%Y%m"), "limit": 300})
+        r.raise_for_status()
+        events += r.json()["events"]
+    return events
+
 def has_fixture(code, hours, at=None):
     """Free check before spending quota. ESPN first, the free Odds API events list as backup."""
     at = at or now()
@@ -250,10 +261,7 @@ def has_fixture(code, hours, at=None):
     end = at + timedelta(hours=hours)
     inside = lambda s: at < iso(s) <= end
     try:
-        r = requests.get(f"{ESPN_URL}/{slug}/scoreboard", timeout=6, params={
-            "dates": f"{at - timedelta(days=1):%Y%m%d}-{end + timedelta(days=1):%Y%m%d}", "limit": 300})
-        r.raise_for_status()
-        return any(inside(e["date"]) for e in r.json()["events"])
+        return any(inside(e["date"]) for e in espn_events(slug, at, end))
     except (requests.RequestException, KeyError, ValueError):
         events = odds_get(f"{sport}/events")
         if events is None:
@@ -624,12 +632,9 @@ def espn_scoreboard_scores(code, start_dt, end_dt):
     aliases = _load_aliases()
     out = []
     try:
-        r = requests.get(f"{ESPN_URL}/{slug}/scoreboard", timeout=10, params={
-            "dates": f"{start_dt - timedelta(days=1):%Y%m%d}-{end_dt + timedelta(days=1):%Y%m%d}",
-            "limit": 300})
-        r.raise_for_status()
-        events = r.json().get("events", [])
-    except (requests.RequestException, ValueError):
+        events = espn_events(slug, start_dt - timedelta(days=1), end_dt + timedelta(days=1))
+    except (requests.RequestException, KeyError, ValueError) as err:
+        print(f"[!] {code}: ESPN scores unavailable ({type(err).__name__})")
         return out
     for ev_ in events:
         try:
