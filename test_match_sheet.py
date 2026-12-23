@@ -67,3 +67,17 @@ def test_a_dead_feed_gives_none(monkeypatch):
     monkeypatch.setattr(ms.requests, "get", down)
     assert ms.many(lambda c: ms.get(c), ["x"]) == [None]
     assert ms.schedule("1") == ([], [])
+
+
+def test_scorelines_and_season_halves():
+    games = [game(3, 1, 3), game(2, 0, 7), game(4, 0, 10), game(0, 0, 14), game(1, 1, 20), game(0, 1, 27)]
+    assert ms.scorelines(games, 3) == "3-1, 2-0, 4-0; both scored 1 of 3, over 2.5 2"
+    assert ms.over_season(games) == "first 1 scored and 2 conceded in 3; latest 9 scored and 1 conceded in 3"
+    assert ms.MISSING in ms.over_season(games[:5]) and ms.scorelines([]) == ms.MISSING
+
+
+def test_meetings_at_this_ground():
+    everywhere, here = ms.meetings([game(2, 0, 60), game(1, 1, 200) | {"home": False}, game(0, 1, 400)], ("A", "B"))
+    assert "1 A wins, 1 draws, 1 B wins. 2-0, 1-1, 0-1; both scored 1 of 3" in everywhere
+    assert "1 A wins, 0 draws, 1 B wins. 2-0, 0-1; both scored 0 of 2" in here
+    assert ms.MISSING in ms.meetings([], ("A", "B"))[0]
