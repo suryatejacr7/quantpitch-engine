@@ -45,12 +45,22 @@ The older card with quarter-Kelly stakes is gone; the `line` and `model` rows st
     python scoreboard.py add --help                                   # write a call down before its result is known
     python scoreboard.py report
 
-`football.py` never sees a price. It rates every team in the competitions ESPN covers from goals, shots on target and Elo. On 14,953 later matches it
-picked the right result 50.6% of the time, the bookmakers 52.4%. Where it was 10 points or more keener on a team than the bookmakers (3,032 cases) it said
-48%, the bookmakers 33%, and 33% won, so the page and the match sheet then warn to look for the reason. It can't see injuries, rotation or need.
+`football.py` never sees a price. It rates every team in the competitions ESPN covers from goals, shots on target and Elo, learns new teams faster and knows
+each league's own home edge. On 19,378 later matches it picked the right result 50.5% of the time, the bookmakers 52.0%. Where it was 10 points or more
+keener on a team than the bookmakers (2,998 cases) it said 44%, the bookmakers 30%, and 29% won. The page marks those teams "Check first" and lists them last:
+of its 65%+ teams, 76% of the others won and 56% of these. It can't see injuries, rotation or need.
+
+**Bet of the day:** the likeliest ticket leg, only if it reaches 75%. In 2020-26 that was 932 bets, 81% won, -2.4 per 100 (±3.1). The day's likeliest leg
+without that limit won 78%.
 
 `scoreboard.py` keeps Surya's calls, Claude's and the model's on the same matches in `calls.csv` (quantpitch-ledger), with the reasons, the result and a
 review. The nightly job fills in the scores ESPN has.
+
+## Side check for Surya's instinct
+    python instinct.py "Al Nassr" "Al Hilal" --bet home --price 1.80 --league KSA --why "score in every match"
+
+One line with BET, FAIR or SKIP, then how the match fits Surya's way of deciding, and the call goes on the scoreboard with our chance next to it. From 30 finished
+calls on, `scoreboard.gut` moves our chance by how far those calls beat it, pulled towards zero while there are few, 5 points at most.
 
 A favourite alert during a match also says whether Surya's comeback rule fits: one goal behind, but still likelier to win than the opponent.
 
@@ -145,7 +155,8 @@ Windows PowerShell, inside this folder:
     python test_paperbook.py
 
 Colab: open [AI_DAFA.ipynb](https://colab.research.google.com/github/suryatejacr7/quantpitch-engine/blob/main/AI_DAFA.ipynb)
-and run cells 1 to 5. It reads the odds the daily job in quantpitch-ledger saved and uses no credits.
+and run cells 1 to 5. It reads the odds the daily job in quantpitch-ledger saved and uses no credits. Don't save it to GitHub; if it happens,
+`.github/workflows/notebook.yml` puts the newest copy back.
 `sync.py` copies the newest code to Drive first. It backs up files you edited there, and it sends edits
 to a separate branch, so an old copy on Drive can't overwrite newer code.
 
@@ -176,17 +187,24 @@ name can read the alerts, so do not put it in this repository.
 In Colab, save the name as a secret called `NTFY_TOPIC`; cell 5 of the notebook uses it. Alerts stop when
 Colab disconnects, so keep the tab open.
 
-A star is *verified* when its estimated chance is at least 70% and it is still on at the next scan with
-the same score. The estimate comes from `star_record.json`: 1,951 matches (Oct to Dec 2026) replayed
-minute by minute with `replay.py`. With the record learnt before 22 Nov only, verified stars from then on
-won 91 of 111 (82%). All 111 were `OPEN_GAME` (one more goal), which an ordinary match lands about 75% of
-the time from the same minutes. The 70% limit was chosen with those same matches in view, so expect a
-little less. Live odds were not available, so none of this shows a profit: only bet at or above the
-minimum odds shown.
+A star is *verified* when its chance is at least 70% and it is still on at the next scan with the same score. The chance comes from `live_model.py` (`live_view.py`
+passes it on): the price from before kickoff, minute, score, cards and shots. Before 24 Dec 2026 it treated every match as an even one. Compared on 7,845 stars
+from July 2025 on, with a model that learned only from older matches:
+
+| | Chance error (log loss) | Stars at 70%+ | Of those, won |
+|---|---|---|---|
+| Before | 0.620 | 1,419 | 81% |
+| Now | 0.582 | 2,162 | 83% |
+
+Stars the old way verified and the new one doesn't won 64%. A star without a price from before kickoff (about 4% of matches) is shown but never verified. The lowest
+price is the same as in Quick live check. "Also likely" names other bet types at 70% or more on that match.
+
+`live_prices.csv` keeps DraftKings' live price from when each alert first appeared, where ESPN shows one, and `--audit` turns finished alerts into money per ₹100.
+Past live prices don't exist, so profit is unknown until about 200 of these have finished.
 
 **Favourite behind** (`comeback.py`): when a strong favourite (62%+ to win before kickoff) is one goal
 behind up to minute 70, `star_board.py` shows and sends the lowest live price worth taking for win or draw,
-win, and scoring again. It needs that match on the saved odds list and on ESPN. `paper.py today` prints the
+win, and scoring again. It covers every match on the board that has a price from before kickoff, listed by us or not. `paper.py today` prints the
 same prices ahead of kickoff, also for cups ESPN does not carry (Turkish Cup, Emperor Cup, Saudi Super Cup).
 
 ## Reading the output

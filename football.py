@@ -26,6 +26,7 @@ from replay import API, get
 WEIGHTS = HERE / "football.json"
 RATINGS = HERE / "football_ratings.json"     # every team at the last training
 STORE = CACHE / "results"
+NEW = 3                                 # a team's first match moves its ratings 1 + NEW times as far, fading out over about 15 matches
 START = (2023, 7)                       # first month read
 SPLIT = "2025-07-01"                    # the test learns before this day and is scored after it
 WARM = 8                                # matches a team needs before its ratings count
@@ -36,7 +37,7 @@ CUPS = {"UCL", "UEL", "UECL", "EFL", "CDR", "CIT", "KSC", "ACL", "ACL2", "BRC", 
 ELSEWHERE = {"SSC": "ksa", "TKC": "tur", "JEC": "jpn", "UAE": "uae", "THA": "tha", "MYS": "mys", "IDN": "idn"}      # leagues and cups ESPN lacks
 CONTINENTS = {"uefa", "afc", "conmebol"}
 USUAL = (1.5, 1.2, 4.8, 4.0)            # goals and shots on target, home and away, before a competition has its own figures
-SIDE = ("home", "elo", "goals", "shots")          # move home against away. Last-six form, shots and rest days added nothing on top
+SIDE = ("home", "ground", "elo", "goals", "shots")      # move home against away; ground: the league's own home edge. Last-six form, shots and rest days added nothing on top
 DRAW = ("one", "close", "open")                                            # move the draw
 
 
@@ -121,7 +122,7 @@ class Ratings:
         """The model's inputs for a match."""
         h, a = self._team(home, code), self._team(away, code)
         hg, ag = self.level.get(code, USUAL)[:2]
-        return {"home": 0.0 if neutral else 1.0, "elo": (h["elo"] - a["elo"]) / 100,
+        return {"home": 0.0 if neutral else 1.0, "ground": 0.0 if neutral else math.log(hg / ag) - math.log(USUAL[0] / USUAL[1]), "elo": (h["elo"] - a["elo"]) / 100,
                 "goals": h["att"] - h["dfn"] - a["att"] + a["dfn"],      # dfn: above 0 concedes more than usual
                 "shots": h["s_att"] - h["s_dfn"] - a["s_att"] + a["s_dfn"], "one": 1.0, "close": abs(h["elo"] - a["elo"]) / 100,
                 "open": h["att"] + h["dfn"] + a["att"] + a["dfn"] + math.log((hg + ag) / 2.7),
@@ -138,17 +139,19 @@ class Ratings:
         base = (mid, mid) if m["neutral"] else lv[:2]
         gd = m["hg"] - m["ag"]
         expected = 1 / (1 + 10 ** (-(h["elo"] - a["elo"] + (0 if m["neutral"] else 65)) / 400))
+        fast = [1 + NEW / (1 + t["n"] / 5) for t in (h, a)]      # little is known about a new team, so it learns faster
+        both = min(fast)
         step = 20 * (1 if not gd else math.log2(1 + abs(gd))) * ((gd > 0) + 0.5 * (gd == 0) - expected)
-        h["elo"] += step
-        a["elo"] -= step
+        h["elo"] += step * fast[0]
+        a["elo"] -= step * fast[1]
         for me, them, scored, usual in ((h, a, m["hg"], base[0]), (a, h, m["ag"], base[1])):
-            miss = 0.035 * (scored - usual * math.exp(me["att"] + them["dfn"]))
+            miss = both * 0.035 * (scored - usual * math.exp(me["att"] + them["dfn"]))
             me["att"], them["dfn"] = me["att"] + miss, them["dfn"] + miss
         h["n"], a["n"] = h["n"] + 1, a["n"] + 1
         hs, as_ = m["home"]["on"], m["away"]["on"]
         if hs is not None and as_ is not None:
             for me, them, on, usual in ((h, a, hs, lv[2]), (a, h, as_, lv[3])):
-                miss = 0.013 * (on - usual * math.exp(me["s_att"] + them["s_dfn"]))
+                miss = both * 0.013 * (on - usual * math.exp(me["s_att"] + them["s_dfn"]))
                 me["s_att"], them["s_dfn"] = me["s_att"] + miss, them["s_dfn"] + miss
             lv[2], lv[3] = lv[2] + 0.005 * (hs - lv[2]), lv[3] + 0.005 * (as_ - lv[3])
         if not m["neutral"]:

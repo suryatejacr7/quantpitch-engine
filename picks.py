@@ -43,6 +43,7 @@ MAX_STAKE = 300                         # rupees on one bet, Surya's own limit
 LEGS, LIKELY_CHANCE = 3, 0.60           # most legs in a ticket (Surya's limit), lowest chance for a leg
 LEG_PRICE = 1.17                        # Surya's lowest price for any ticket leg; shorter favourites go on the live list
 LIVE_MINUTE = 30                        # the live list prices a favourite that has not scored, or is behind, at this minute
+BEST = 0.75                             # lowest chance for the bet of the day: 932 such past bets, one a day at most, won 81%, at a 2% loss
 SURE = 0.80                             # marked in the lists: 552 such past bets at 1.20 or higher won 80%, at a 3% loss
 FAIR_VALUE = 0.96                       # a price worth less than this is poor: doubles lost 4 per 100 without this rule, 3 with it
 DROP_VALUE = 0.94                       # a leg may still drop to this between the page and the bet
@@ -106,7 +107,8 @@ def strength(p):
 def football_text(slate, at, title, when):
     """Likeliest winners by the football model, without prices."""
     rows = [(max(p[0], p[2]), r) for r in slate if (p := own(r)) and paper.iso(r["kickoff_utc"]) > at]
-    rows = sorted((x for x in rows if strength(x[0])), key=lambda x: -x[0])[:FOOTBALL_ROWS]
+    doubted = lambda r: too_keen(r) in (r["home"], r["away"])
+    rows = sorted((x for x in rows if strength(x[0])), key=lambda x: (doubted(x[1]), -x[0]))[:FOOTBALL_ROWS]
     lines = ["## Football first: likeliest winners", ""]
     if not rows:
         return lines + ["None: the football model doesn't know these teams, or no team stands out. Research them by hand.", ""]
@@ -114,8 +116,8 @@ def football_text(slate, at, title, when):
               "| Team to win | Match | Kickoff | Chance | Strength |", "|---|---|---|---|---|"]
     for p, r in rows:
         team = r["home"] if float(r["own_h"]) == p else r["away"]
-        lines.append(f"| **{team}** | {title(r)} | {when(r)} | {p:.0%} | {strength(p)} |")
-    odd = [r for _, r in rows if too_keen(r) in (r["home"], r["away"])]
+        lines.append(f"| **{team}** | {title(r)} | {when(r)} | {p:.0%} | {'Check first' if doubted(r) else strength(p)} |")
+    odd = [r for _, r in rows if doubted(r)]
     return lines + [""] + [f"- **Warning, {too_keen(r)}:** the bookmakers rate them much lower. In past matches like this the bookmakers were right more often, "
                            "so look for injuries, resting players or a bad draw before betting." for r in odd] + ([""] if odd else [])
 
@@ -318,6 +320,31 @@ def best_doubles(found):
             best[day] = math.prod(p), i
     return {day: i for day, (_, i) in best.items()}
 
+def best_bets(found):
+    """{day: (bet, row)}: the likeliest leg of each day, if it reaches BEST."""
+    out = {}
+    for o, r in found:
+        day = group(r)[0]
+        if o["p"] >= BEST and (day not in out or o["p"] > out[day][0]["p"]):
+            out[day] = o, r
+    return out
+
+def best_text(found, title, when):
+    """The one bet to place when only one is placed."""
+    best, days = best_bets(found), sorted({group(r)[0] for _, r in found})
+    if not days:
+        return []
+    lines = ["## Bet of the day", ""]
+    for day in days:
+        if day not in best:
+            lines.append(f"- **{day:%a %d %b}: none.** No bet reaches {BEST:.0%}, so the tickets below are riskier than usual.")
+            continue
+        o, r = best[day]
+        lines.append(f"- **{day:%a %d %b}: {o['name']}** at {o['price']:.2f} ({title(r)}, {when(r)}). We make it {o['p']:.0%}."
+                     + (f" {c}" if (c := _checks(r, o)) else "") + ("" if r["league"] in CORE else " Our long test doesn't cover this competition."))
+    return lines + ["", f"If you place only one bet, make it this one. In past seasons one bet a day at {BEST:.0%} or more won 81 times in 100, against 78 for "
+                    "the day's likeliest bet without that limit. It still lost about ₹2 per ₹100, because the prices are short.", ""]
+
 def tickets_text(found, title, stake):
     """The tickets as Markdown. stake is in rupees for one ticket, 0 at the bankroll floor."""
     lines = ["## Tickets to place", "", "The likeliest winners, grouped by kickoff. Place them at about these prices; there is nothing to wait for. "
@@ -427,6 +454,7 @@ def text(rows, bankroll, ledger, at, found=(), calls=()):
              ""]
     lines += football_text([x[2] for x in rows], at, title, when)
     room = bankroll - FLOOR >= 10
+    lines += best_text(found, title, when)
     lines += tickets_text(found, title, _rupees(small, bankroll) if room else 0)
     waiting = [(r, p) for r in sorted((x[2] for x in rows), key=lambda r: r["kickoff_utc"]) if (p := live_prices(r))]
     lines += live_text(waiting, title, when)
@@ -484,6 +512,10 @@ def parlays(ledger, size):
             out.append((math.prod(1 + float(r["pnl"]) for r in legs) - 1, math.prod(float(r["odds"]) for r in legs)))
     return out
 
+def best_logged(ledger):
+    """Ledger rows that were the bet of the day."""
+    return [r for _, r in best_bets([({"p": float(r["model_p"])}, r) for r in ledger if r["track"] == "likely"]).values()]
+
 def results(ledger):
     """Win rate next to profit for each group of picks. Both matter: a high win rate at short prices can still lose."""
     of = lambda track: [r for r in ledger if r["track"] == track]
@@ -496,7 +528,7 @@ def results(ledger):
         rate = f"{won / len(decided):.0%} | {sum(1 / o for _, o in decided) / len(decided):.0%}" if decided else "- | -"
         profit = f"{100 * sum(x for x, _ in done) / len(done):+.1f}" if done else "-"
         lines.append(f"| {name} | {len(done)} | {won} | {rate} | {profit} | {still} |")
-    for name, t in (("Bets", of("pick")), ("Leans (never staked)", of("lean")), ("Ticket legs as singles", of("likely")), ("80%+ picks", sure.values())):
+    for name, t in (("Bet of the day", best_logged(ledger)), ("Bets", of("pick")), ("Leans (never staked)", of("lean")), ("Ticket legs as singles", of("likely")), ("80%+ picks", sure.values())):
         done = [(float(r["pnl"]), float(r["odds"])) for r in t if r["status"] in paper.SETTLED]
         line(name, done, len(t) - len(done))
     line("Ticket doubles", parlays(ledger, 2), "-")
@@ -551,6 +583,7 @@ def nightly(bankroll):
 def phone(rows, found):
     """The single of each group and the day's double, then the bets, for the morning notification."""
     lines, doubles = [], best_doubles(found)
+    lines += [f"BET OF THE DAY {day:%d %b}: {o['name']} {o['price']:.2f} ({r['home']} v {r['away']}), {o['p']:.0%}" for day, (o, r) in best_bets(found).items()]
     for day, i in dict.fromkeys(group(r) for _, r in found):
         legs = [x for x in found if group(x[1]) == (day, i)]
         say = lambda x: " + ".join(f"{o['name']} {o['price']:.2f} ({r['home']} v {r['away']})" for o, r in x)

@@ -14,6 +14,8 @@ import csv
 import json
 import math
 import os
+import subprocess
+import sys
 import time
 import urllib.request
 from collections import defaultdict
@@ -116,13 +118,23 @@ def chance(family, base, records):
     return 1 / (1 + math.exp(-x))
 
 # ---------------------------------------------------------------- verified checks
-def review(match, text, records, held):
-    """One star -> dict with market, chance, minimum odds, pros, cons and verified True/False."""
+def bet_of(family, m, home):
+    """The star's market under its name in live_check."""
+    me, them = (m["H"], m["A"]) if home else (m["A"], m["H"])
+    kind, side = market(family, me["g"], them["g"]), "home" if home else "away"
+    return {"BTTS Yes": "btts", "Double chance": f"{side}-dc", "DNB": f"{side}-dnb"}.get(kind) or f"over-{m['H']['g'] + m['A']['g'] + 0.5:g}"
+
+def review(match, text, records, held, view=None):
+    """One star -> dict with market, chance, minimum odds, pros, cons and verified True/False.
+
+    view: a live_view.View. Its chance counts the strength of the teams; without a price from before kickoff the record of the signal is used."""
     kind, family, team, key = split_signal(text)
     home = not team or team == match["H"]["name"]
     me, them = (match["H"], match["A"]) if home else (match["A"], match["H"])
     minute = match["min"]
-    p = chance(family, baseline(family, minute, me["g"], them["g"]), records)
+    bet = bet_of(family, match, home)
+    known = view.chances(match) if view else {}
+    p = known.get(bet) or chance(family, baseline(family, minute, me["g"], them["g"]), records)
     n, won, avg = records.get(family, (0, 0, 0.0))
     pros, cons = [], []
     def check(ok, good, bad):
@@ -136,6 +148,8 @@ def review(match, text, records, held):
         checks.append(check(False, "", "stars did badly in this league's test, so don't bet it"))
     elif match["lg"] in STARS_UNTESTED:
         cons.append("star rules could not be tested in this league")
+    if view and bet not in known:
+        checks.append(check(False, "", "rough estimate: no price from before kickoff, or a state too rare to judge"))
     # Shown to help you judge. They did not improve results in the replay, so they do not decide.
     if n:
         check(won / n > avg, f"this signal won {won / n:.0%} of {n} past alerts", f"this signal won only {won / n:.0%} of {n}")
@@ -147,13 +161,18 @@ def review(match, text, records, held):
     else:
         check(min(me["sot"], them["sot"]) >= 2, "both teams are getting shots on target",
               "one team is barely shooting on target")
-    return {"key": (match["id"], key), "match": match, "kind": kind, "team": team, "text": text,
-            "market": market(family, me["g"], them["g"]), "chance": p, "min_odds": (1 + TARGET_EV) / p,
+    lowest = view.lowest(match, p) if view else (1 + TARGET_EV) / p
+    return {"key": (match["id"], key), "match": match, "kind": kind, "team": team, "text": text, "bet": bet,
+            "market": market(family, me["g"], them["g"]), "chance": p, "min_odds": lowest or 99.0,
+            "also": view.also(match, known, bet) if known else "",
             "pros": pros, "cons": cons, "verified": all(checks)}
 
 def bet_line(r):
     pick = f"{r['team']} {r['market']}" if r["team"] else r["market"]
-    return f"{pick} | only at {r['min_odds']:.2f} or higher"
+    line = f"{pick} | chance {r['chance']:.0%} | only at {r['min_odds']:.2f} or higher"
+    if r.get("price"):
+        line += f" | DraftKings paid {r['price']:.2f} when it appeared"
+    return line
 
 def match_line(m):
     return f"{m['lg']} {m['clk']} {m['H']['name']} {m['H']['g']}-{m['A']['g']} {m['A']['name']}"
@@ -164,6 +183,8 @@ def print_verified(reviews):
     for r in sorted(reviews, key=lambda r: (not r["verified"], -r["chance"])):
         print(f"{'[OK]' if r['verified'] else '[--]'} {match_line(r['match'])} | {r['kind']}")
         print(f"     {bet_line(r)}")
+        if r["also"]:
+            print(f"     {r['also']}")
         print(f"     + {'; '.join(r['pros']) or 'none'}")
         if r["cons"]:
             print(f"     - {'; '.join(r['cons'])}")
@@ -194,7 +215,7 @@ class Notifier:
         for r in reviews:
             key, m = r["key"], match_line(r["match"])
             if r["verified"] and key not in self.verified:
-                text = f"{bet_line(r)}\n+ {'; '.join(r['pros'])}\n{r['text']}"
+                text = "\n".join(filter(None, (bet_line(r), r["also"], f"+ {'; '.join(r['pros'])}", r["text"])))
                 if self.sender(f"VERIFIED {m}", text, 5):
                     self.verified.add(key)
                     self.starred.add(key)
@@ -214,28 +235,45 @@ def print_comebacks(alerts):
         print(f"{match_line(r['match'])}\n     " + r["text"].replace("\n", "\n     "))
 
 # ---------------------------------------------------------------- run
-def scan(records, previous):
-    """-> (reviews, scores by star, favourites behind). A star is 'held' if it was on last time at the same score."""
+def scan(records, previous, view=None):
+    """-> (reviews, scores by star, favourites behind). A star is 'held' if it was on last time at the same score.
+    view: a live_view.View, which knows the prices. Without it only today's watch list and the signals' records count."""
     rows = live_board.scan_once()
     reviews, now_on = [], {}
     for m in rows:
         for text in m["sigs"]:
             key = (m["id"], split_signal(text)[3])
             now_on[key] = (m["H"]["g"], m["A"]["g"])
-            reviews.append(review(m, text, records, previous.get(key) == now_on[key]))
+            reviews.append(review(m, text, records, previous.get(key) == now_on[key], view))
+    if view:
+        view.add_prices(reviews)
     print_verified(reviews)
-    behind = comeback.alerts(rows, live_board.load_live_watch(), live_board.find_watch_entry)
+    known = [e for m in rows if (e := view.favourite(m))] if view else []       # every match on the board, not only today's list
+    behind = comeback.alerts(rows, known + live_board.load_live_watch(), live_board.find_watch_entry)
+    if view:
+        side = lambda r: "home" if r["team"] == r["match"]["H"]["name"] else "away"
+        view.add_prices([{**r, "bet": side(r) + end, "chance": r["chances"][name], "min_odds": comeback.lowest(r["chances"][name]), "key": (r["key"][0], comeback.KEY + end)}
+                         for r in behind for end, name in (("-dc", "win or draw"), ("", "win"))])
     print_comebacks(behind)
     live_board.log_new_alerts([{**r["match"], "sigs": [r["signal"]]} for r in behind])   # settled like the stars
     return reviews, now_on, behind
+
+def _view():
+    import live_view        # it needs replay.py, which needs this file
+    return live_view.View()
 
 def watch(seconds, verified_only):
     logged = live_board.load_logged_keys()
     logged |= {(i, comeback.KEY) for i, key in logged if key.startswith(comeback.KEY)}
     notifier = Notifier(logged, verified_only)
     previous, failed, warned = {}, 0, False
+    view = _view()
+    view.refresh()
+    # today's favourites for the CLASS_GAP stars, which used to need cell 2 first
+    subprocess.run([sys.executable, str(live_board.APP / "shortlist.py"), "24", "--no-fetch"], capture_output=True)
     while True:
-        reviews, previous, behind = scan(load_records(), previous)
+        view.refresh()
+        reviews, previous, behind = scan(load_records(), previous, view)
         notifier.update(reviews)
         notifier.update_comebacks(behind)
         if live_board.FAILED:
@@ -281,6 +319,8 @@ def audit():
             print(f"{name:<13} {len(x)} decided | expected {sum(p for p, _ in x) / len(x):.0%}, won {sum(w for _, w in x) / len(x):.0%}")
         else:
             print(f"{name:<13} no finished matches yet, check again tomorrow")
+    import live_view
+    live_view.print_profit(csv.DictReader(SETTLED.open(newline="", encoding="utf-8")) if SETTLED.exists() else [])
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -300,7 +340,7 @@ def main():
     if not os.environ.get("NTFY_TOPIC"):
         print("[!] NTFY_TOPIC is not set: stars are shown here but not sent to your phone.")
     if not a.watch:
-        scan(load_records(), {})
+        scan(load_records(), {}, _view())
         return
     try:
         watch(max(a.watch, 20), a.verified_only)

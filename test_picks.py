@@ -197,11 +197,23 @@ def test_one_double_a_day_from_the_likeliest_group():
     assert picks.best_doubles(found) == {day: 1} and picks.best_doubles(found[4:]) == {}
 
 
+def test_bet_of_the_day_is_the_likeliest_leg_from_75_percent():
+    legs = lambda clock, p, **x: [({"p": q, "bet": "Win", "name": f"T{q}", "price": 1.3}, row(kickoff_utc=at_ist(clock), **x)) for q in p]
+    found = legs("15:00", [0.76, 0.6]) + legs("20:00", [0.8, 0.7], league="TKC")
+    day = picks.group(found[0][1])[0]
+    assert picks.best_bets(found)[day][0]["p"] == 0.8 and picks.best_bets(legs("15:00", [0.74])) == {}
+    page = "\n".join(picks.best_text(found, lambda r: "", lambda r: ""))
+    assert "T0.8** at 1.30" in page and "often rest players" in page and "doesn't cover this competition" in page
+    assert "none.** No bet reaches 75%" in "\n".join(picks.best_text(legs("15:00", [0.74]), lambda r: "", lambda r: "")) and picks.best_text([], str, str) == []
+    logged = [{"track": "likely", "model_p": str(o["p"]), "kickoff_utc": r["kickoff_utc"]} for o, r in found]
+    assert [r["model_p"] for r in picks.best_logged(logged)] == ["0.8"]
+
+
 def test_football_first_shows_no_price_and_warns_on_a_big_gap():
     slate = [row(own_h="0.70", own_d="0.2", own_a="0.10"), row(home="Hull", away="Stoke", own_h="0.30", own_d="0.2", own_a="0.50"),
              row(home="Even", own_h="0.36", own_d="0.3", own_a="0.34"), row(home="Unknown")]
     page = "\n".join(picks.football_text(slate, paper.now(), lambda r: r["home"], lambda r: "tonight"))
-    assert page.index("| **Arsenal** | Arsenal | tonight | 70% | Strong |") < page.index("| **Stoke** | Hull | tonight | 50% | Risky |")
+    assert page.index("| **Arsenal** | Arsenal | tonight | 70% | Strong |") < page.index("| **Stoke** | Hull | tonight | 50% | Check first |")
     assert "Warning, Stoke" in page and "Warning, Arsenal" not in page and "Even" not in page and "Unknown" not in page and "1.55" not in page
     assert picks.own_chance(slate[0], {"bet": "Draw No Bet", "selection": "H"}) == pytest.approx(0.875)
     assert picks.own_chance(slate[0], {"bet": "Double Chance", "selection": "X2"}) == pytest.approx(0.3)
