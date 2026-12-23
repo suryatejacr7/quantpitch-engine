@@ -5,6 +5,7 @@ from datetime import timedelta
 import pytest
 
 import paper
+import picks
 from test_advice import row
 from test_oddspapi import NOW
 
@@ -42,12 +43,11 @@ def test_closing_value_of_a_bet_with_refund():
 
 
 def test_goals_come_last_but_are_still_shown_when_alone():
-    more = {"book": {"dnb": [1.5, 3.0], "dc": [1.2, 1.2, 1.7], "ou": {"2.5": [2.3, 1.6]}}, "fair": {}}
+    more = {"book": {"dnb": [1.5, 3.0], "dc": [1.2, 1.2, 1.7], "ou": {"2.5": [2.1, 1.75]}}, "fair": {}}
     r = row(odds_h="2.06", p_o25="0.5", more=json.dumps(more))
-    verdict, text = paper.advice(r)
-    assert verdict == "BET" and text.startswith("Arsenal to win.")
-    assert "Also passes: Over 2.5 goals, saved price 2.30" in text
-    assert paper.advice({**r, "odds_h": "1.5"})[1].startswith("Over 2.5 goals.")
+    r |= {"f_h": r["p_h"], "f_d": r["p_d"], "f_a": r["p_a"]}
+    assert picks.advice(r)[0] == "BET" and picks.advice(r)[1].startswith("Arsenal to win,")
+    assert picks.advice({**r, "odds_h": "1.5"})[1].startswith("Over 2.5 goals,")
 
 
 def test_signals_log_the_best_pick_of_each_bet_type(tmp_path, monkeypatch):
@@ -74,7 +74,7 @@ def test_signals_log_the_best_pick_of_each_bet_type(tmp_path, monkeypatch):
         assert len(paper.read_ledger()) == 5
 
 
-def test_results_by_bet_type_and_one_stake_per_match(tmp_path, monkeypatch, capsys):
+def test_results_by_bet_type(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(paper, "LEDGER", tmp_path / "ledger.csv")
     monkeypatch.setattr(paper, "DATA_DIR", tmp_path)
     ko = (paper.now() + timedelta(hours=5)).isoformat()
@@ -87,7 +87,3 @@ def test_results_by_bet_type_and_one_stake_per_match(tmp_path, monkeypatch, caps
     assert lines["Goals"][:8] == ["0", "1", "0", "0", "0", "1", "+0.50", "+50.0%"]
     assert lines["Draw No Bet"][:7] == ["0", "0", "1", "0", "0", "1", "+0.00"]
     assert lines["Win"][:7] == ["0", "0", "0", "0", "0", "0", "-"]
-    paper.today(argparse.Namespace(bankroll=3100.0, kelly_frac=0.25))
-    card = [x for x in capsys.readouterr().out.splitlines() if "Arsenal v Leeds" in x]
-    assert [("₹" in x, "record" in x) for x in card if "Leeds Draw No Bet" in x] == [(True, False)]
-    assert [("₹" in x, "record" in x) for x in card if "Over 4 goals" in x] == [(False, True)]

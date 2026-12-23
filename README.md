@@ -33,6 +33,22 @@ prices for them are missing or rarely passed the rule. They keep the older rule 
 Cups and extra leagues use the price with general corrections only, and were not part of the test: they need the
 2% margin and always get the small stake.
 
+**Two prices that disagree:** no bet and no ticket leg when Dafabet and Pinnacle, margins removed, are more than 8 points
+apart. That happened for 2 in 10,000 past prices, so one of them is probably out of date, often after team news.
+
+Cells 2 and 3 (`shortlist.py`, `paper.py today`) take their grade, lowest price and stake from `picks.py`, so all three agree. LIKELY there means a possible ticket leg, LIVE a favourite under 1.17.
+The older card with quarter-Kelly stakes is gone; the `line` and `model` rows stay in the paper record.
+
+## Match sheet
+    python match_sheet.py "Olympiacos" "AEK Athens"          # facts by layer, no prices, about 5 seconds
+    python match_sheet.py "Olympiacos" "AEK Athens" --price  # also opening price against the price now
+    python match_sheet.py "Olympiacos" "AEK Athens" --live   # score, shots, cards and latest events
+
+Free ESPN data, no key: table, home and away records, form, goal habits, shots, style, rest, meetings, and the usual starters checked
+against the line-up once it is out. It prints NOT FOUND for gaps and lists what must be looked up by hand (team news, coach, xG, referee,
+weather). It gives no advice. The steps around it are in `Football/RESEARCH.md` in MD_Setup. Not covered: teams whose league ESPN lacks
+(Thailand, Malaysia, UAE, lower Turkish and Saudi divisions).
+
 ## Stakes and the tier ladder
 Stakes are a share of the current bankroll: main (wins at 60%+ in the ten tested leagues) / small (all other bets).
 Level 1: 3% / 1.5%. Level 2: 4% / 2% after 50 finished picks. Level 3: 5% / 2.5% after 100. Level 4: 7% / 3.5% after 200.
@@ -64,20 +80,27 @@ prices from before kickoff; any other match needs its three win/draw/win prices 
 Your own call is asked before the answer is shown. `live_checks.csv` on Drive keeps both, and the price you typed, so the
 two can be compared by win rate and profit, skipped bets included. No past live prices exist, so **profit is not tested**.
 
-## Most likely to win
-A separate list: up to five bets with the best chance (60%+) at 1.20 or higher, whatever the price is worth, plus the best same-day double.
-Prices are marked good, fair (worth 96% of a break-even price or more) or poor. Logged as `likely`, apart from `pick` and `lean`;
-leagues without a free score feed are shown but not logged. Past seasons (2019-26, Bet365 win prices; Double Chance and Draw No Bet
-prices worked out from them):
+## Tickets
+First on the page: the likeliest bets (60%+) for each group of kickoffs in India time, early (before 19:00), mid (19:00 to 22:30) and late,
+as a double, a single and a treble, to place at the price shown. Three legs at most, one bet per match, likeliest bet type at 1.17 or
+higher (Surya's limit); goals only if nothing else fits. The page names a price each leg may still drop to
+(94% of a break-even price). Legs are logged as `likely`, apart from `pick` and `lean`, and the paper doubles and trebles are built from
+them. Leagues without a free score feed are shown but not logged, so paper tickets can differ from the page there.
 
-| | Bets | Won | Profit |
+The price rule for a leg is 96% of a break-even price, where a BET needs 100% (or 102%). Tested on 26,527 matches (2019-26, Bet365 win prices;
+Double Chance and Draw No Bet prices worked out from them; no BTTS or goals), profit per ₹100 with won in brackets:
+
+| Lowest price allowed | Single | Double | Treble |
 |---|---|---|---|
-| Top five a day, any price | 7,211 | 72% | -3.3% (±1.2) |
-| Top five a day, good or fair price | 4,709 | 74% | -2.0% (±1.6) |
-| Doubles of the top two, good or fair | 1,119 | 57% | -3.8% (±4.7) |
-| Trebles of the top three, good or fair | 886 | 42% | -5.2% (±7.0) |
+| Any | -2.3 ±1.7 (81%) | -4.8 ±2.7 (64%) | -10.8 ±3.6 (49%) |
+| 94% | -2.0 ±1.7 (80%) | -5.4 ±2.8 (63%) | -8.5 ±3.8 (49%) |
+| **96%** | -2.5 ±2.0 (78%) | -3.1 ±3.4 (60%) | -7.1 ±5.2 (44%) |
+| 97% | -2.8 ±2.4 (75%) | +2.1 ±4.5 (60%) | 0.0 ±7.6 (44%) |
 
-No stake printed is above ₹300.
+A match where the two bookmakers disagree on any bet gives no leg. A returned stake counts as won here. 97% leaves a third fewer doubles, and the gap to 96% is within luck. No stake printed is above ₹300.
+
+**Keep for live:** a favourite under 1.17 gives no leg. It goes on a separate list with the lowest live prices for a win at 0-0 (minute 30 and
+half-time) and for win or draw and a win at 0-1 (minute 30), each 3% above break-even by `live_model.py` and never under 1.17. Profit is not tested.
 
 ## Leagues
 - Core (modelled): E0 D1 SP1 I1 F1 E1 D2 N1 P1 T1
@@ -146,12 +169,12 @@ same prices ahead of kickoff, also for cups ESPN does not carry (Turkish Cup, Em
 - **Min odds (+3% EV)**: 3% above the value implied by Pinnacle's margin-free price. It is a price
   threshold, not proof of an edge. DNB and 1X/X2 are thresholds derived from 1X2, not quoted odds.
 - **WHAT TO DO**: one verdict per match over win, Draw No Bet, BTTS, Double Chance and goal lines. Goals
-  are the last choice: they are shown first only when no other type fits. BET needs a
-  saved price at least 2% above Pinnacle's fair price, at odds 1.45 to 4.50. Draw No Bet and Double Chance use
+  are the last choice: they are shown first only when no other type fits. The rules are those of
+  the daily picks above (BET, LEAN, SKIP). Draw No Bet and Double Chance use
   Pinnacle's 1X2. BTTS uses Pinnacle's price, or an estimate that never makes a BET. `signals` logs
   the best passing pick of each bet type per match (up to 10 units a day per type), and `report` shows results by
   bet type. Refunds and half wins or losses are settled on the 90-minute score. There is no closing price for BTTS
-  or for goal lines other than 2.5. The card stakes one pick per match and marks the rest "record".
+  or for goal lines other than 2.5.
 - **Radar tags**: fixed rules on live stats, never backtested. Window 30'-75' by match clock.
   DOMINANT_FAVORITE = top 5 rating, at least 0.25 above the opponent, level or 0-1 down, on top in
   shots on target and corners. Needs `ratings_cache.json` (written by `signals`).

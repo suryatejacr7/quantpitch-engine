@@ -3,16 +3,20 @@
   python picks.py nightly                     forecast the saved matches, log the picks on paper, write PICKS.md
   python picks.py show --bankroll 3100        print the picks again from the saved list (no odds requests)
 
+No bet counts when Dafabet and Pinnacle disagree by more than paper.BOOK_GAP: one of the two prices is probably old.
 BET   a win worth at least its price by the forecast (100%). Other bet types, and leagues outside the ten the
       forecast was tested on, must be worth 2% more than their price and get the small stake.
 LEAN  the same, up to 2% short of that. Such wins about broke even in seven seasons, so they get no stake.
 Stakes are a share of the bankroll and go up a level only when the logged bets earn it (LEVELS).
 Both kinds are logged in the ledger ("pick" and "lean"), so the results show whether the rule works.
-"Most likely to win" is a separate list: the likeliest bets at 1.20 or higher whatever the price is worth, logged as "likely".
+TICKETS come first on the page: the likeliest bets, whatever their grade, as singles, doubles and trebles for each group of
+kickoffs, to place at the price shown. Only poor prices are left out. Their legs are logged as "likely".
 """
 import argparse
 import math
+from datetime import timedelta
 
+import comeback
 import forecast
 import paper
 from core import CORE, LIVE_LEAGUES
@@ -32,9 +36,13 @@ DAY_CAP = 0.12                          # share of the bankroll at stake on one 
 HALF_TIME = {"level": {"win": (-0.300, 0.782), "safe": (0.750, 1.023)}, "behind": {"win": (-1.419, 0.839), "safe": (-0.066, 0.713)}}
 HALF_TIME_EV = 0.03
 MAX_STAKE = 300                         # rupees on one bet, Surya's own limit
-LIKELY, LIKELY_CHANCE = 5, 0.60         # length of the "Most likely to win" list, lowest chance on it
+LEGS, LIKELY_CHANCE = 3, 0.60           # most legs in a ticket (Surya's limit), lowest chance for a leg
+LEG_PRICE = 1.17                        # Surya's lowest price for any ticket leg; shorter favourites go on the live list
+LIVE_MINUTE = 30                        # the live list prices a favourite that has not scored, or is behind, at this minute
 SURE = 0.80                             # marked in the lists: 552 such past bets at 1.20 or higher won 80%, at a 3% loss
-FAIR_VALUE = 0.96                       # a price worth less than this lost clearly in the tests, so it counts as poor
+FAIR_VALUE = 0.96                       # a price worth less than this is poor: doubles lost 4 per 100 without this rule, 3 with it
+DROP_VALUE = 0.94                       # a leg may still drop to this between the page and the bet
+GROUPS = ((19 * 60, "Early", "before 19:00"), (22 * 60 + 30, "Mid", "19:00 to 22:30"), (30 * 60, "Late", "from 22:30"))    # IST
 CUPS = {"EFL", "CDR", "CIT", "KSC", "SSC", "JEC", "TKC", "FAC", "DFB"}
 NAMES = {"E0": "Premier League", "D1": "Bundesliga", "SP1": "La Liga", "I1": "Serie A", "F1": "Ligue 1", "E1": "Championship",
          "D2": "2. Bundesliga", "N1": "Eredivisie", "P1": "Liga Portugal", "T1": "Süper Lig", "UCL": "Champions League",
@@ -61,28 +69,36 @@ def add_forecast(slate, past=None):
         for r, p in zip(todo, forecast.upcoming(rows, past)):
             r["f_h"], r["f_d"], r["f_a"] = (round(float(v), 4) for v in p)
 
-def bets(r):
-    """Every bet on this match with its lowest price for BET, best type first."""
+def ready(slate):
+    """Add the forecast to rows saved before the nightly job made one."""
+    if missing := [r for r in slate if fair_price(r) and not r.get("f_h")]:
+        add_forecast(missing)
+
+def options(r):
+    """paper.options() with the forecast's chances and this module's lowest price for a win. No draws, no "either team"."""
     if not r.get("f_h"):
         return []
-    out = []
-    for o in paper.options({**r, "p_h": r["f_h"], "p_d": r["f_d"], "p_a": r["f_a"]}):
-        if not o["tested"] or o["name"] == "Draw" or o["selection"] == "12" or o["p"] < MIN_CHANCE:
-            continue
+    out = [o for o in paper.options({**r, "p_h": r["f_h"], "p_d": r["f_d"], "p_a": r["f_a"]}) if o["selection"] not in ("D", "12")]
+    for o in out:
         if o["bet"] == "Win" and r["league"] in CORE:
             o["low"] = math.ceil(100 / o["p"] - 1e-9) / 100
-        out.append(o)
-    return sorted(out, key=lambda o: paper.BETS.index(o["bet"]))
+    return out
+
+def bets(r):
+    """Every bet on this match with its lowest price for BET, best type first."""
+    return sorted((o for o in options(r) if o["tested"] and o["p"] >= MIN_CHANCE), key=lambda o: paper.BETS.index(o["bet"]))
 
 def choose(r):
     """-> (grade, bet) with grade BET, LEAN or SKIP. For SKIP the bet is the one closest to its lowest price, or None."""
     every = bets(r)
-    priced = [o for o in every if o["price"] and MIN_PRICE <= o["price"] <= MAX_PRICE]
+    priced = [o for o in every if o["price"] and o["gap"] <= paper.BOOK_GAP and MIN_PRICE <= o["price"] <= MAX_PRICE]
     for grade, short in (("BET", 0), ("LEAN", SLACK)):
         fits = [o for o in priced if o["price"] >= o["low"] * (1 - short)]
         if fits:
             first = fits[0]["bet"]      # Surya's order: goals only when nothing else fits
             return grade, max((o for o in fits if o["bet"] == first), key=lambda o: o["price"] / o["low"])
+    if not priced and (odd := [o for o in every if o["gap"] > paper.BOOK_GAP and o["price"] >= o["low"]]):
+        return "SKIP", odd[0]
     near = priced or [o for o in every if not o["price"] and o["low"] >= MIN_PRICE]
     return "SKIP", max(near, key=lambda o: (o["price"] or 0) / o["low"], default=None)
 
@@ -155,9 +171,6 @@ def stake_reason(r, o, share, bankroll):
     left = bankroll * (1 - share) ** 10
     return f"{why}. Ten losses in a row at {share:.1%} would still leave about ₹{round(left, -1):,.0f} of ₹{bankroll:,.0f}."
 
-def ist_day(r):
-    return paper.iso(r["kickoff_utc"]).astimezone(paper.IST).date()
-
 def worth(o):
     """What a stake of 1 returns on average by the forecast."""
     return 1 + o["value"]
@@ -165,49 +178,113 @@ def worth(o):
 def verdict(o):
     return "good" if o["price"] >= o["low"] else "fair" if worth(o) >= FAIR_VALUE else "poor"
 
-def likely(slate, at):
-    """[(bet, row)]: the likeliest bet at MIN_PRICE or higher per match, best chances first. Goals only if nothing else fits."""
-    out = []
-    for r in slate:
-        if paper.iso(r["kickoff_utc"]) <= at:
-            continue
-        fits = [o for o in bets(r) if o["price"] >= MIN_PRICE and o["p"] >= LIKELY_CHANCE]
-        fits = [o for o in fits if o["bet"] != "Goals"] or fits
-        if fits:
-            out.append((max(fits, key=lambda o: o["p"]), r))
-    return sorted(out, key=lambda x: -x[0]["p"])[:LIKELY]
+def group(r):
+    """(day, index in GROUPS) by kickoff in IST. After midnight, until 6:00, it still counts as the evening before."""
+    t = paper.iso(r["kickoff_utc"]).astimezone(paper.IST)
+    minute, day = t.hour * 60 + t.minute, t.date()
+    if minute < 6 * 60:
+        minute, day = minute + 24 * 60, day - timedelta(days=1)
+    return day, next(i for i, (end, *_) in enumerate(GROUPS) if minute < end)
 
-def double(found):
-    """The two likeliest bets on the same day (IST) that don't have a poor price, or None."""
-    days = {}
-    for x in found:
-        if verdict(x[0]) != "poor":
-            days.setdefault(ist_day(x[1]), []).append(x)
-    pairs = [legs[:2] for legs in days.values() if len(legs) > 1]
-    return max(pairs, key=lambda legs: legs[0][0]["p"] * legs[1][0]["p"], default=None)
+def short(r):
+    """The side ("H" or "A") of a favourite too short for a ticket, or None."""
+    price = {s: float(r.get(k) or 0) for s, k in (("H", "odds_h"), ("A", "odds_a"))}
+    return next((s for s, p in price.items() if 1 < p < LEG_PRICE), None)
+
+def live_prices(r):
+    """Lowest live prices for a favourite under LEG_PRICE -> dict, or None without a Pinnacle price.
+    "level" is a win at 0-0 at LIVE_MINUTE, "half" the same at half-time, "safe" and "behind" are win or draw and win at 0-1."""
+    import live_check
+    import live_model
+    side, fair = short(r), comeback.favourite(r)
+    if not side or not fair or fair[0] != side:
+        return None
+    team = lambda name: {"name": name, "g": 0, "red": 0, "sh": 0, "sot": 0, "crn": 0}
+    def low(bet, minute, goals=0):
+        m = {"min": minute, "H": team(r["home"]), "A": team(r["away"])}
+        m["A" if side == "H" else "H"]["g"] = goals
+        shares = live_check.chances(m, [*fair_price(r), 2.5, fair[1][2]], live_model.load(), shots=False)
+        return max(LEG_PRICE, comeback.lowest(shares[("home" if side == "H" else "away") + bet][0]))
+    return {"team": r["home" if side == "H" else "away"], "now": float(r["odds_h" if side == "H" else "odds_a"]), "level": low("", LIVE_MINUTE),
+            "half": low("", 45), "safe": low("-dc", LIVE_MINUTE, 1), "behind": low("", LIVE_MINUTE, 1)}
+
+def live_text(rows, title, when):
+    """The favourites that are too short before kickoff, with the live prices that make them worth a bet."""
+    if not rows:
+        return []
+    lines = [f"## Keep for live: favourites under {LEG_PRICE:.2f} ({len(rows)})", "",
+             "Too short before kickoff. Bet live only if they haven't scored and the price has risen, or if the other team scores first. "
+             "Take these prices or higher, and skip it if the favourite has a red card.", "",
+             f"| Favourite | Match | Kickoff | Now | 0-0 at {LIVE_MINUTE}': to win | 0-0 at half-time: to win | 0-1 at {LIVE_MINUTE}': win or draw | 0-1 at {LIVE_MINUTE}': to win |",
+             "|---|---|---|---|---|---|---|---|"]
+    lines += [f"| **{p['team']}** | {title(r)} | {when(r)} | {p['now']:.2f} | {p['level']:.2f} | {p['half']:.2f} | {p['safe']:.2f} | {p['behind']:.2f} |" for r, p in rows]
+    lines += [""] + [f"- **{p['team']}:** Dafabet and Pinnacle disagree on another bet here, so check the line-ups and news first." for r, p in rows
+                     if any(o["gap"] > paper.BOOK_GAP for o in bets(r))]
+    return lines + ["", "Each price is 3% above break-even by the live model. Old live prices don't exist, so profit is not tested.", ""]
+
+def leg(r):
+    """The likeliest bet on this match without a poor price, or None. Goals only if nothing else fits.
+    A match where the two bookmakers disagree on any bet is left out, because news may be behind it.
+    So is one with a favourite under LEG_PRICE, which waits on the live list."""
+    every = bets(r)
+    if short(r):
+        return None
+    if any(o["gap"] > paper.BOOK_GAP for o in every):
+        return None
+    fits = [o for o in every if o["price"] >= LEG_PRICE and o["p"] >= LIKELY_CHANCE and verdict(o) != "poor"]
+    fits = [o for o in fits if o["bet"] != "Goals"] or fits
+    return max(fits, key=lambda o: o["p"], default=None)
+
+def likely(slate, at):
+    """[(bet, row)]: the ticket legs. At most LEGS for each group of kickoffs, groups in time order, best chances first."""
+    legs = [(o, r) for r in slate if paper.iso(r["kickoff_utc"]) > at and (o := leg(r))]
+    out = []
+    for when in sorted({group(r) for _, r in legs}):
+        out += sorted((x for x in legs if group(x[1]) == when), key=lambda x: -x[0]["p"])[:LEGS]
+    return out
+
+def still_fine(o):
+    """The price a leg may drop to before it should be left out."""
+    low = (DROP_VALUE - o["refund"]) / ((1 - o["refund"]) * o["p"])
+    return min(o["price"], max(LEG_PRICE, math.ceil(100 * low - 1e-9) / 100))
 
 def _rupees(share, bankroll):
     return min(MAX_STAKE, math.floor(share * bankroll / 10 + 0.5 + 1e-9) * 10)
 
-def likely_text(found, title, when, stake):
-    lines = ["## Most likely to win", "", f"The best chances today at {MIN_PRICE:.2f} or higher, whatever the price is worth. None of them is sure. "
-             "This list is separate from the bets above, so don't stake the same match twice.", ""]
+def _ticket(legs, stake):
+    """What a ticket pays, how often it wins and what it costs on average."""
+    price, p, back = (math.prod(f(o) for o, _ in legs) for f in (lambda o: o["price"], lambda o: o["p"], worth))
+    pays = f", ₹{stake} returns about ₹{stake * price:,.0f}" if stake else ""
+    result = round(100 * (back - 1))
+    average = f"{'makes' if result > 0 else 'loses'} ₹{abs(result)} per ₹100" if result else "breaks even"
+    return f"pays {price:.2f}{pays}. Wins about {100 * p:.0f} times in 100. On average it {average} by our forecast."
+
+def tickets_text(found, title, stake):
+    """The tickets as Markdown. stake is in rupees for one ticket, 0 at the bankroll floor."""
+    lines = ["## Tickets to place", "", "The likeliest winners, grouped by kickoff. Place them at about these prices; there is nothing to wait for. "
+             "Pick **one** ticket from each group.", ""]
     if not found:
-        return lines + [f"No bet has a chance of {LIKELY_CHANCE:.0%} or more at {MIN_PRICE:.2f} or higher.", ""]
-    lines += ["| Bet | Match | Kickoff | Tier | Our chance | Dafabet | Price |", "|---|---|---|---|---|---|---|"]
-    lines += [f"| **{o['name']}** | {title(r)} | {when(r)} | {tier(r) or '-'} | {o['p']:.0%}{_mark(o)} | {o['price']:.2f} | {verdict(o)} |" for o, r in found]
-    lines += ["", "**good:** the price pays for the risk. **fair:** a little short: in past seasons such bets lost about ₹2 per ₹100 staked. **poor:** they won often but lost ₹3 to ₹6 per ₹100, so skip it.",
-              f"**80%+ pick:** {SURE:.0%} or more by our forecast. In past seasons 552 such bets at {MIN_PRICE:.2f} or higher did win 80% of the time, "
-              "about one day in four had one, and they still lost about ₹3 per ₹100 because the prices were near 1.21.",
-              f"Suggested stake for a good or fair one: {stake}, small because this list loses a little on average. Draw No Bet chances leave out draws, which return the stake.", ""]
-    if legs := double(found):
-        (a, _), (b, _) = legs
-        p, price, back = a["p"] * b["p"], a["price"] * b["price"], worth(a) * worth(b)
-        single = (worth(a) + worth(b)) / 2
-        cost = lambda v: f"{'loses' if v < 1 else 'makes'} about ₹{abs(v - 1) * 100:.1f}"
-        lines += [f"**Best double:** {a['name']} + {b['name']} at about {price:.2f}. Both win about {p:.0%} of the time, so it fails about {1 - p:.0%}. "
-                  f"On average ₹100 on the double {cost(back)}; ₹50 on each as singles {cost(single)}. Stake at most {stake}.", ""]
-    return lines
+        return lines + [f"None: no bet has a chance of {LIKELY_CHANCE:.0%} or more at a reasonable price.", ""]
+    lines += [f"Suggested stake: ₹{stake} for each ticket. The amount is your call, up to your own ₹{MAX_STAKE}." if stake else
+              "Suggested stake: none, the bankroll is at its floor.", ""]
+    for day, i in dict.fromkeys(group(r) for _, r in found):
+        legs = [x for x in found if group(x[1]) == (day, i)]
+        lines += [f"### {GROUPS[i][1]} games, {day:%a %d %b} ({GROUPS[i][2]} IST)", "",
+                  "| Leg | Bet | Match | Kickoff | Our chance | Price | Fine down to |", "|---|---|---|---|---|---|---|"]
+        lines += [f"| {n} | **{o['name']}** | {title(r)} | {paper.iso(r['kickoff_utc']).astimezone(paper.IST):%H:%M} | {o['p']:.0%}{_mark(o)} | "
+                  f"{o['price']:.2f} | {still_fine(o):.2f} |" for n, (o, r) in enumerate(legs, 1)] + [""]
+        if len(legs) > 1:
+            lines.append(f"- **Double, legs 1 + 2 (our pick):** {_ticket(legs[:2], stake)}")
+        lines.append(f"- **Single, leg 1 ({'wins most often' if len(legs) > 1 else 'the only likely bet here'}):** {_ticket(legs[:1], stake)}")
+        if len(legs) > 2:
+            lines.append(f"- **Treble, all three (riskier):** {_ticket(legs, stake)}")
+        checks = {}
+        for n, (o, r) in enumerate(legs, 1):
+            if c := _checks(r, o):
+                checks.setdefault(c, []).append(str(n))
+        lines += [f"- **Check, leg{'s' if len(n) > 1 else ''} {' and '.join(n)}:** {c}" for c, n in checks.items()] + [""]
+    return lines + ["If a price is below **fine down to**, leave that leg out. If a Draw No Bet leg ends in a draw, it drops out and the other legs still count. In past seasons doubles like these won 60 times in 100 and lost about ₹3 per ₹100. "
+                    "Trebles won 44 times and lost about ₹7. So nothing here is sure, and no profit is proven.", ""]
 
 def _checks(r, o):
     notes = []
@@ -223,6 +300,63 @@ def _checks(r, o):
         notes.append("Recent results disagree with the odds: check team news.")
     return " ".join(notes)
 
+def why_not(o):
+    """Why a match is a SKIP."""
+    if not o:
+        return "no usable price"
+    if o["gap"] > paper.BOOK_GAP:
+        return (f"check news: {o['name']} looks good at {o['price']:.2f}, but Dafabet and Pinnacle disagree by {100 * o['gap']:.0f} points, "
+                "so one price may be out of date")
+    if not o["price"]:
+        return f"no Dafabet price saved. {o['name']} is worth it from {o['low']:.2f}"
+    return "no bet at a good enough price"
+
+def advice(r, share=None, bankroll=0):
+    """(grade, plain words) for one match, in line with Today's picks. Used by paper.py today and shortlist.py.
+    LIKELY is a match that can be a ticket leg but is not a BET. LIVE is a favourite under LEG_PRICE."""
+    grade, o = choose(r)
+    if grade != "BET":
+        if o := leg(r):
+            return "LIKELY", f"{o['name']} at {o['price']:.2f}, we make it {o['p']:.0%}. Good enough for a ticket: Today's picks shows which ones to place."
+        if p := live_prices(r):
+            return "LIVE", (f"{p['team']} at {p['now']:.2f} is too short before kickoff. Live, take the win at 0-0 from {p['level']:.2f} at {LIVE_MINUTE}' or {p['half']:.2f} "
+                            f"at half-time, or win or draw from {p['safe']:.2f} if they are 0-1 down at {LIVE_MINUTE}'.")
+        return "SKIP", (why_not(choose(r)[1]) if grade == "SKIP" else "the price is slightly short") + "."
+    chance = f"we make it {o['p']:.0%}, now {o['price']:.2f}"
+    stake = "" if share is None else f" Suggested stake ₹{_rupees(share, bankroll):,.0f}." if share else " No stake: the daily or floor limit is reached."
+    checks = _checks(r, o)
+    return grade, f"{o['name']}, not below {o['low']:.2f} ({chance}).{stake}" + (f" {checks}" if checks else "")
+
+def lowest_prices(r):
+    """Each bet type in brief, likeliest side: lowest price worth taking, then the saved price."""
+    out, every = [], options(r)
+    for bet in paper.BETS:
+        side = [o for o in every if o["bet"] == bet]
+        if not side:
+            out.append(f"{bet}: no fair price")
+            continue
+        many = bet == "Goals" and any(o["price"] for o in side)     # many lines: the one nearest its lowest price
+        o = max(side, key=lambda o: o["price"] / o["low"] if many else o["p"])
+        saved = f"now {o['price']:.2f}" if o["price"] else "no price saved"
+        out.append(f"{o['name']} {o['low']:.2f} ({saved}{'' if o['tested'] else ', our estimate'})")
+    return " | ".join(out)
+
+def print_advice(slate, at, bankroll):
+    """Every match with the grade, lowest price and stake of Today's picks."""
+    ready(slate)
+    rows = card(slate, at, bankroll, *stakes(paper.read_ledger(), bankroll)[1:3])
+    said = [(advice(r, share, bankroll), r) for *_, r, share in rows]
+    count = lambda g: sum(a[0] == g for a, _ in said)
+    print(f"\n=== WHAT TO DO ({count('BET')} BET | {count('LIKELY')} LIKELY | {count('LIVE')} LIVE | {count('SKIP')} SKIP), the same rules as Today's picks ===")
+    print("LIKELY: a probable winner for a single, double or treble. Today's picks shows the tickets to place.")
+    print(f"LIVE: a favourite under {LEG_PRICE:.2f}, only for a live bet once the price has risen.")
+    print("BET: the price is good as well. Check it on Dafabet first and don't take less than the lowest price shown.")
+    print("'Lowest prices' are for live betting. Before kickoff there is nothing to wait for.")
+    for (grade, words), r in said:
+        print(f"\n{grade}: {r['home']} v {r['away']} ({r['league']}, {paper.iso(r['kickoff_utc']).astimezone(paper.IST):%d %b %H:%M} IST)"
+              f"\n   {words}\n   Lowest prices: {lowest_prices(r)}")
+    print("\nNo bet is sure to win. This is still on paper trial.")
+
 def text(rows, bankroll, ledger, at, found=()):
     """The picks as Markdown."""
     level, main, small, after = stakes(ledger, bankroll)
@@ -230,37 +364,37 @@ def text(rows, bankroll, ledger, at, found=()):
     title = lambda r: f"{r['home']} v {r['away']}"
     by = {g: [x for x in rows if x[0] == g] for g in ("BET", "LEAN", "SKIP")}
     lines = ["# Today's picks", "", f"Made {at.astimezone(paper.IST):%a %d %b, %H:%M} IST from saved Dafabet prices, for a bankroll of ₹{bankroll:,.0f}.",
-             "Check the price before you bet. If Dafabet now pays less than **don't take below**, leave it.", ""]
+             ""]
+    room = bankroll - FLOOR >= 10
+    lines += tickets_text(found, title, _rupees(small, bankroll) if room else 0)
+    waiting = [(r, p) for r in sorted((x[2] for x in rows), key=lambda r: r["kickoff_utc"]) if (p := live_prices(r))]
+    lines += live_text(waiting, title, when)
+    on_live = {id(r) for r, _ in waiting}
+    in_ticket = {id(r) for _, r in found}
+    lines += [f"## Bets where the price is good too ({len(by['BET'])})", "",
+              "Singles that should pay for their risk. If Dafabet now pays less than **don't take below**, leave it.", ""]
     lines += [f"**Stakes, {f'level {level} of {len(LEVELS)}' if level else 'low bankroll'}:** {main:.1%} on wins we rate 60% or more in the tested leagues, "
-              f"{small:.1%} on other bets, at most {DAY_CAP:.0%} a day." + (f" Next: {after}." if after else "")
+              f"{small:.1%} on other bets, at most {DAY_CAP:.0%} a day on these." + (f" Next: {after}." if after else "")
               + f" These are suggestions: the amount is your call, up to your own ₹{MAX_STAKE}.", ""]
-    lines += [f"## Bets ({len(by['BET'])})", ""]
     if not by["BET"]:
         lines += ["None at the saved prices. That is normal on some days.", ""]
     for n, (_, o, r, share) in enumerate(by["BET"], 1):
         stake = f"₹{_rupees(share, bankroll):,.0f}" if share else "none, the daily or floor limit is reached"
-        group = f" · Tier {t}" if (t := tier(r)) else ""
-        lines += [f"### {n}. {o['name']}{_mark(o)}", f"{title(r)} · {NAMES.get(r['league'], r['league'])}{group} · {when(r)}", "",
+        safety = f" · Tier {t}" if (t := tier(r)) else ""
+        lines += [f"### {n}. {o['name']}{_mark(o)}", f"{title(r)} · {NAMES.get(r['league'], r['league'])}{safety} · {when(r)}", "",
                   f"- **Dafabet price:** {o['price']:.2f}", f"- **Don't take below:** {o['low']:.2f}", f"- **Suggested stake:** {stake}",
                   f"- **Why:** we make it {o['p']:.0%}, and the price only needs {1 / o['price']:.0%}."]
         lines += [f"- **Why this stake:** {stake_reason(r, o, share, bankroll)}"] if share else []
+        lines += ["- **Also in a ticket above:** stake this match once, here or there."] if id(r) in in_ticket else []
         lines += [f"- **Check:** {c}"] if (c := _checks(r, o)) else []
         lines.append("")
-    room = bankroll - FLOOR >= 10
-    lines += likely_text(found, title, when, f"₹{_rupees(small, bankroll):,.0f}" if room else "none, the bankroll is at its floor")
-    if by["LEAN"]:
-        lines += [f"## Leans ({len(by['LEAN'])}): likely, but the price is slightly short", "",
-                  "No stake. Bet one only if Dafabet reaches the price in the last column.", "",
-                  "| Match | Kickoff | Lean | Chance | Price now | Bet at |", "|---|---|---|---|---|---|"]
-        lines += [f"| {title(r)} | {when(r)} | {o['name']} | {o['p']:.0%} | {o['price']:.2f} | {o['low']:.2f} |" for _, o, r, _ in by["LEAN"]] + [""]
-    if by["SKIP"]:
-        lines += [f"## Skip ({len(by['SKIP'])})", ""]
-        for _, o, r, _ in by["SKIP"]:
-            why = (f"nearest is {o['name']} at {o['low']:.2f} or higher (" + (f"now {o['price']:.2f})" if o["price"] else "no price saved)")
-                   if o else "no usable price")
-            lines.append(f"- {title(r)}, {when(r)}: {why}")
+    if rest := [r for grade, _, r, _ in rows if grade != "BET" and id(r) not in in_ticket | on_live]:
+        lines += [f"## Leave these ({len(rest)})", ""]
+        for r in rest:
+            grade, words = advice(r)
+            lines.append(f"- {title(r)}, {when(r)}: {'likely enough, but its group has three better legs.' if grade == 'LIKELY' else words}")
         lines.append("")
-    live = [(r, h) for _, _, r, _ in rows if (h := half_time(r))]
+    live = [(r, h) for _, _, r, _ in rows if id(r) not in on_live and (h := half_time(r))]
     if live:
         live.sort(key=lambda x: x[0]["kickoff_utc"])
         lines += [f"## Favourites to watch at half-time ({len(live)})", "",
@@ -274,23 +408,23 @@ def text(rows, bankroll, ledger, at, found=()):
               " too small to tell apart from luck."]
     return "\n".join(lines) + "\n"
 
-def doubles(ledger):
-    """[(profit, price)] of each day's double: the two likeliest "likely" rows without a poor price, once both are settled."""
-    days = {}
+def parlays(ledger, size):
+    """[(profit, price)] of the double (2) or treble (3) in each group of kickoffs, from its likeliest logged legs, once all are settled."""
+    groups = {}
     for r in ledger:
-        if r["track"] == "likely" and 1 + float(r["ev"]) >= FAIR_VALUE:
-            days.setdefault(ist_day(r), []).append(r)
+        if r["track"] == "likely":
+            groups.setdefault(group(r), []).append(r)
     out = []
-    for t in days.values():
-        legs = sorted(t, key=lambda r: -float(r["model_p"]))[:2]
-        if len(legs) == 2 and all(r["status"] in paper.SETTLED for r in legs):
+    for t in groups.values():
+        legs = sorted(t, key=lambda r: -float(r["model_p"]))[:size]
+        if len(legs) == size and all(r["status"] in paper.SETTLED for r in legs):
             out.append((math.prod(1 + float(r["pnl"]) for r in legs) - 1, math.prod(float(r["odds"]) for r in legs)))
     return out
 
 def results(ledger):
     """Win rate next to profit for each group of picks. Both matter: a high win rate at short prices can still lose."""
-    group = lambda track: [r for r in ledger if r["track"] == track]
-    sure = {(r["league"], r["event_id"], r["market"], r["selection"]): r for r in group("likely") + group("pick") if float(r["model_p"]) >= SURE}
+    of = lambda track: [r for r in ledger if r["track"] == track]
+    sure = {(r["league"], r["event_id"], r["market"], r["selection"]): r for r in of("likely") + of("pick") if float(r["model_p"]) >= SURE}
     lines = ["## How the picks are doing (on paper)", "", "| Picks | Finished | Won | Win rate | Win rate needed | Profit per ₹100 | Open |",
              "|---|---|---|---|---|---|---|"]
     def line(name, done, still):        # done: [(profit on a stake of 1, price)]
@@ -299,10 +433,11 @@ def results(ledger):
         rate = f"{won / len(decided):.0%} | {sum(1 / o for _, o in decided) / len(decided):.0%}" if decided else "- | -"
         profit = f"{100 * sum(x for x, _ in done) / len(done):+.1f}" if done else "-"
         lines.append(f"| {name} | {len(done)} | {won} | {rate} | {profit} | {still} |")
-    for name, t in (("Bets", group("pick")), ("Leans", group("lean")), ("Most likely to win", group("likely")), ("80%+ picks", sure.values())):
+    for name, t in (("Bets", of("pick")), ("Leans (never staked)", of("lean")), ("Ticket legs as singles", of("likely")), ("80%+ picks", sure.values())):
         done = [(float(r["pnl"]), float(r["odds"])) for r in t if r["status"] in paper.SETTLED]
         line(name, done, len(t) - len(done))
-    line("Doubles from the likely list", doubles(ledger), "-")
+    line("Ticket doubles", parlays(ledger, 2), "-")
+    line("Ticket trebles", parlays(ledger, 3), "-")
     return lines + ["", "**Win rate needed** is what the prices ask for just to break even: 80% at 1.25, 67% at 1.50. Judge each group after 100 finished."]
 
 def log(rows, ledger, at, found=()):
@@ -339,17 +474,24 @@ def nightly(bankroll):
     page = text(rows, bankroll, ledger + new, at, found)
     (paper.DATA_DIR / "PICKS.md").write_text(page, encoding="utf-8")
     print(page)
-    top = [(o, r) for grade, o, r, share in rows if share]
-    if top:
+    if message := phone(rows, found):
         import star_board
-        star_board.send("Today's picks", "\n".join(
-            f"{o['name']} ({r['home']} v {r['away']}, {paper.iso(r['kickoff_utc']).astimezone(paper.IST):%d %b %H:%M}): "
-            f"{o['price']:.2f}, not below {o['low']:.2f}" for o, r in top))
+        star_board.send("Today's picks", message)
+
+def phone(rows, found):
+    """The double (or the only leg) of each group, then the bets, for the morning notification."""
+    lines = []
+    for when in dict.fromkeys(group(r) for _, r in found):
+        legs = [x for x in found if group(x[1]) == when][:2]
+        name = "double" if len(legs) == 2 else "single"
+        lines.append(f"{GROUPS[when[1]][1]} {when[0]:%d %b}, {name} at {math.prod(o['price'] for o, _ in legs):.2f}: "
+                     + " + ".join(f"{o['name']} {o['price']:.2f} ({r['home']} v {r['away']})" for o, r in legs))
+    lines += [f"Bet: {o['name']} ({r['home']} v {r['away']}) {o['price']:.2f}, not below {o['low']:.2f}" for _, o, r, share in rows if share]
+    return "\n".join(lines)
 
 def show(bankroll):
     slate = paper.read_slate()
-    if any(fair_price(r) and not r.get("f_h") for r in slate):
-        add_forecast([r for r in slate if not r.get("f_h")])        # saved before the nightly job made forecasts
+    ready(slate)
     at, ledger = paper.now(), paper.read_ledger()
     print(text(card(slate, at, bankroll, *stakes(ledger, bankroll)[1:3]), bankroll, ledger, at, likely(slate, at)))
 

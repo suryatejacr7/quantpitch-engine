@@ -109,8 +109,11 @@ def test_nightly_logs_once_writes_the_page_and_settles(tmp_path, monkeypatch, ca
     assert paper.read_slate()[0]["f_h"] and paper.read_slate()[0]["event_id"] == "id1"
     paper.settle_row(ledger[0], pd.Series({"hg": 2, "ag": 0, "ch": 1.5, "cd": 4.2, "ca": 7.0}))
     assert ledger[0]["status"] == "won" and ledger[0]["clv"]
-    paper.today(type("A", (), {"bankroll": 3100, "kelly_frac": 0.25})())
-    assert "UPCOMING CARD" not in capsys.readouterr().out.split("How the picks")[-1]      # not mixed into the old card
+    capsys.readouterr()
+    paper.today(type("A", (), {"bankroll": 3100})())
+    out = capsys.readouterr().out           # cell 3 shows the same bet, price and stake
+    assert "(1 BET | 2 LIKELY | 0 LIVE | 0 SKIP)" in out and "Arsenal to win, not below 1.5" in out and "Suggested stake ₹90" in out
+    assert "Kelly" not in out
 
 
 def done(n, pnl=0.5, clv=0.01):
@@ -143,31 +146,70 @@ def test_half_time_prices_only_for_clear_favourites():
     assert picks.half_time(row(odds_d="")) is None
 
 
-def test_likely_list_takes_the_best_chance_from_1_20_even_at_a_poor_price():
-    at = paper.now()
-    dc = '{"book":{"dc":[1.21,1.2,2.4],"ou":{"3":[1.25,3.8]}},"fair":{"ou":{"3":[0.9,0.1]}}}'
-    found = picks.likely([row(home="Win", odds_h="1.40"), row(home="Safe", more=dc), row(home="Short", odds_h="1.15"),
-                          row(home="Goals", odds_h="1.15", more='{"book":{"ou":{"3":[1.25,3.8]}},"fair":{"ou":{"3":[0.9,0.1]}}}'),
-                          row(home="Past", kickoff_utc="2026-01-01T00:00:00+00:00")], at)
-    assert [(o["name"], picks.verdict(o)) for o, _ in found] == [("Over 3 goals", "good"), ("Safe or draw", "good"), ("Win to win", "poor")]
-    assert len(picks.likely([row(home=f"T{i}") for i in range(9)], at)) == picks.LIKELY
+def at_ist(clock, day=26):
+    """A kickoff in UTC for a time in India on that day of December 2030."""
+    hour, minute = map(int, clock.split(":"))
+    return (datetime(2030, 12, day, hour, minute, tzinfo=paper.IST)).astimezone(timezone.utc).isoformat()
 
 
-def test_best_double_leaves_out_poor_prices():
-    found = picks.likely([row(home="A"), row(home="B", odds_h="1.40"), row(home="C", odds_h="1.52")], paper.now())
-    assert [r["home"] for _, r in picks.double(found)] == ["A", "C"]
-    page = "\n".join(picks.likely_text(found, lambda r: r["home"], lambda r: "", "₹50"))
-    assert "at about 2.36" in page and "about 42% of the time" in page
-    assert picks.double(found[:1]) is None
-    other_day = [row(home="A"), row(home="B", kickoff_utc=(datetime.now(timezone.utc) + timedelta(days=3)).isoformat())]
-    assert picks.double(picks.likely(other_day, paper.now())) is None
+def test_kickoff_groups_in_india_time():
+    name = lambda clock, day=26: (lambda g: (g[0].day, picks.GROUPS[g[1]][1]))(picks.group({"kickoff_utc": at_ist(clock, day)}))
+    assert [name(c) for c in ("06:00", "18:59", "19:00", "22:29", "22:30")] == [(26, g) for g in ("Early", "Early", "Mid", "Mid", "Late")]
+    assert name("01:15", 27) == name("05:59", 27) == (26, "Late")      # after midnight still belongs to the evening before
 
 
-def test_doubles_and_stake_limit():
-    leg = lambda p, status, pnl, ev=0: {"track": "likely", "kickoff_utc": "2026-12-26T12:00:00+00:00", "model_p": p, "ev": ev, "status": status, "pnl": pnl, "odds": 1.5}
-    assert picks.doubles([leg(.8, "won", .3), leg(.7, "won", .5), leg(.66, "lost", -1), leg(.9, "lost", -1, -.1)]) == [(pytest.approx(0.95), 2.25)]
-    assert picks.doubles([leg(.8, "won", .3), leg(.7, "lost", -1)]) == [(-1, 2.25)]
-    assert picks.doubles([leg(.8, "won", .3), leg(.7, "open", "")]) == []
+def test_leg_is_the_likeliest_bet_without_a_poor_price():
+    name = lambda **x: (lambda o: o and o["name"])(picks.leg(row(home="A", **x)))
+    dc = '{"book":{"dc":[%s,1.2,2.4]}}'
+    assert name(more=dc % 1.17) == "A or draw" and name(more=dc % 1.16) == "A to win"       # nothing under 1.17
+    assert name(odds_h="1.49") == "A to win" and name(odds_h="1.40") is None                 # 0.65 x 1.40 is under 0.96
+    goals = '{"book":{"ou":{"3":[1.25,3.8]}},"fair":{"ou":{"3":[0.8,0.2]}}}'
+    assert name(more=goals) == "A to win" and name(odds_h="1.40", more=goals) == "Over 3 goals"
+
+
+def test_tickets_have_three_legs_at_most_and_one_block_for_each_group():
+    slate = [row(home=f"T{i}", odds_h=str(1.5 + i / 100), kickoff_utc=at_ist("20:00")) for i in range(5)]
+    slate += [row(home="Early", kickoff_utc=at_ist("15:00")), row(home="Past", kickoff_utc="2026-01-01T00:00:00+00:00")]
+    found = picks.likely(slate, paper.now())
+    assert [r["home"] for _, r in found] == ["Early", "T0", "T1", "T2"] and picks.LEGS == 3
+    page = "\n".join(picks.tickets_text(found, lambda r: r["home"], 50))
+    early, mid = page.split("### ")[1:]
+    assert early.startswith("Early games") and "the only likely bet here" in early and "Double" not in early
+    assert "pays 2.27, ₹50 returns about ₹113. Wins about 42 times in 100" in mid and "Treble" in mid
+    assert "T3" not in page and "none, the bankroll is at its floor" in "\n".join(picks.tickets_text(found, lambda r: "", 0))
+    everything = picks.text(picks.card(slate, paper.now()), 3100, [], paper.now(), found)
+    assert everything.index("## Tickets to place") < everything.index("## Bets where") and "Bet at" not in everything
+    assert everything.count("**Also in a ticket above:**") == 1 and "### 1. T4 to win" in everything
+    message = picks.phone(picks.card(slate, paper.now()), found)
+    assert "Early 26 Dec, single at 1.55" in message and "Mid 26 Dec, double at 2.27" in message
+
+
+def test_favourites_under_1_17_wait_on_the_live_list():
+    strong = {"p_h": "0.85", "p_d": "0.1", "p_a": "0.05", "f_h": "0.85", "f_d": "0.1", "f_a": "0.05", "odds_d": "7.5", "odds_a": "15"}
+    r = row(odds_h="1.16", more='{"book":{"ou":{"3":[1.25,3.8]}},"fair":{"ou":{"3":[0.8,0.2]}}}', **strong)
+    assert picks.leg(r) is None and picks.leg(row(odds_h="1.17", **strong))["name"] == "Arsenal to win"
+    p = picks.live_prices(r)
+    assert p["team"] == "Arsenal" and picks.LEG_PRICE <= p["safe"] < p["behind"] and 1.17 < p["level"] < p["half"] < p["behind"]
+    away = {**row(odds_h="15", odds_d="7.5", odds_a="1.16"), **{a: strong[b] for a, b in (("p_h", "p_a"), ("p_d", "p_d"), ("p_a", "p_h"))}}
+    assert picks.live_prices(away)["team"] == "Leeds" and picks.live_prices(row(odds_h="1.17", **strong)) is None
+    page = picks.text(picks.card([r], paper.now()), 3100, [], paper.now())
+    assert "Keep for live: favourites under 1.17 (1)" in page and "Leave these" not in page and "watch at half-time" not in page
+    assert picks.advice(r)[0] == "LIVE"
+
+
+def test_a_leg_may_drop_a_little_before_it_is_left_out():
+    o = picks.leg(row())
+    assert picks.still_fine(o) == 1.45                         # 0.65 x 1.45 is just over 0.94
+    dnb = next(o for o in picks.options(row(more='{"book":{"dnb":[1.30,4]}}', f_h="0.6", f_d="0.2", f_a="0.2")) if o["bet"] == "Draw No Bet")
+    assert 0.2 + 0.8 * dnb["p"] * picks.still_fine(dnb) == pytest.approx(0.94, abs=0.006)
+
+
+def test_parlays_on_paper_and_stake_limit():
+    leg = lambda p, status, pnl, clock="20:00": {"track": "likely", "kickoff_utc": at_ist(clock), "model_p": p, "ev": 0, "status": status, "pnl": pnl, "odds": 1.5}
+    won = [leg(.8, "won", .3), leg(.7, "won", .5)]
+    assert picks.parlays(won + [leg(.66, "lost", -1), leg(.9, "lost", -1, "23:00")], 2) == [(pytest.approx(0.95), 2.25)]
+    assert picks.parlays(won + [leg(.66, "lost", -1)], 3) == [(-1, 1.5 ** 3)] and picks.parlays(won, 3) == []
+    assert picks.parlays([won[0], leg(.7, "open", "")], 2) == []
     assert picks._rupees(0.07, 10000) == picks.MAX_STAKE == 300
 
 
@@ -177,6 +219,20 @@ def test_results_show_win_rate_next_to_profit():
     page = picks.results([leg(1, "pick", .81, "won", .25), leg(1, "likely", .81, "won", .25), leg(2, "likely", .82, "lost", -1),
                           leg(3, "likely", .7, "push", 0), leg(4, "likely", .7, "open", "")])
     assert "| Bets | 1 | 1 | 100% | 80% | +25.0 | 0 |" in page
-    assert "| Most likely to win | 3 | 1 | 50% | 80% | -25.0 | 1 |" in page
+    assert "| Ticket legs as singles | 3 | 1 | 50% | 80% | -25.0 | 1 |" in page
     assert "| 80%+ picks | 2 | 1 | 50% | 80% | -37.5 | 0 |" in page        # the same bet in both lists counts once
     assert picks._mark({"p": .8}) and not picks._mark({"p": .79})
+
+
+def test_no_bet_when_the_two_bookmakers_disagree_strongly():
+    goals = lambda over, under: row(odds_h="1.15", odds_d="7.5", odds_a="15", p_h="0.85", p_d="0.1", p_a="0.05", f_h="0.85", f_d="0.1", f_a="0.05",
+                                    more='{"book":{"ou":{"3.75":[%s,%s]}},"fair":{"ou":{"3.75":[0.6355,0.3645]}}}' % (over, under))
+    grade, o = picks.choose(goals(1.76, 2.07))
+    assert grade == "SKIP" and o["name"] == "Over 3.75 goals" and 0.09 < o["gap"] < 0.10
+    page = picks.text([(grade, o, goals(1.76, 2.07), 0)], 3100, [], paper.now())
+    assert "Keep for live" in page and "disagree on another bet" in page
+    assert "disagree by 9 points" in picks.why_not(o)
+    assert picks.choose(goals(1.70, 2.25))[0] == "BET"          # about 5 points apart
+    assert picks.likely([goals(1.76, 2.07)], paper.now()) == []
+    assert picks.choose(row(odds_h="2.10", odds_d="3.4", odds_a="3.5"))[0] == "SKIP"
+    assert picks.choose(row())[1]["gap"] < 0.05

@@ -62,7 +62,7 @@ def plan(slate_row):
         return None
     side, fair = found
     name = slate_row["home"] if side == "H" else slate_row["away"]
-    c = {t: chances(fair, t) for t in (15, 30, 45, 60)}
+    c = {t: chances(fair, t) for t in (15, 30, 60)}
     table = " | ".join(f"{t}' {lowest(x['win or draw']):.2f} / {lowest(x['win']):.2f}" for t, x in c.items())
     return f"{name} ({fair[0]:.0%} before kickoff): {table}"
 

@@ -2,6 +2,7 @@ import json
 from collections import defaultdict
 
 import paper
+import picks
 import settle_live
 
 
@@ -10,27 +11,33 @@ def row(**x):
             "p_h": "0.5", "p_d": "0.25", "p_a": "0.25", "odds_h": "2.0", "odds_d": "3.0", "odds_a": "3.0", **x}
 
 
-def test_bet_only_when_the_value_rule_passes():
-    assert paper.advice(row(odds_h="2.04"))[0] == "BET"             # exactly +2%
-    verdict, text = paper.advice(row(odds_h="2.03"))
-    assert verdict == "WAIT FOR PRICE" and "Arsenal to win at 2.04 or higher (saved price 2.03" in text
-    assert paper.advice(row(odds_h="1.80"))[0] == "SKIP"
-    assert paper.advice(row(p_h="0.75", p_d="0.15", p_a="0.1", odds_h="1.44"))[0] != "BET"     # under MIN_ODDS
-    assert paper.advice(row(p_a="0.22", p_d="0.28", odds_a="5.0"))[0] != "BET"                 # over MAX_ODDS
+def ready(**x):
+    r = row(**x)
+    return {**r, "f_h": r["p_h"], "f_d": r["p_d"], "f_a": r["p_a"]}
+
+
+def test_words_match_the_grade_in_todays_picks():
+    grade, text = picks.advice(ready(odds_h="2.04"), 0.015, 3100)
+    assert grade == picks.choose(ready(odds_h="2.04"))[0] == "BET" and "Arsenal to win, not below 2.00" in text and "₹50" in text
+    grade, text = picks.advice(ready(odds_h="1.98"))
+    assert (grade, text) == ("SKIP", "the price is slightly short.")
+    assert picks.advice(ready(odds_h="1.80")) == ("SKIP", "no bet at a good enough price.")
+    grade, text = picks.advice(ready(odds_h="1.62", p_h="0.6", p_d="0.22", p_a="0.18", odds_d="4.2", odds_a="5.2"))
+    assert grade == "LIKELY" and text.startswith("Arsenal to win at 1.62, we make it 60%")
+    assert "Check team news" not in text and "check team news" in picks.advice(ready(odds_h="2.04", flags="CHECK NEWS"))[1]
 
 
 def test_no_bet_without_pinnacle():
-    flags = "no Pinnacle 1X2 | no Pinnacle O2.5"
-    assert paper.advice(row(odds_h="9.0", flags=flags))[0] == "SKIP"
+    assert picks.advice(row(odds_h="9.0", flags="no Pinnacle 1X2 | no Pinnacle O2.5")) == ("SKIP", "no usable price.")
 
 
 def test_missing_bookmaker_price_names_the_side_and_price_to_look_for():
-    r = row(home="Madura United", away="Persita Tangerang", p_h="0.3185", p_d="0.2634",
-            p_a="0.4181", odds_h="", odds_d="", odds_a="", p_o25="0.5399")
-    verdict, text = paper.advice(r)
-    assert verdict == "WAIT FOR PRICE" and "Persita Tangerang to win at 2.44 or higher (no bookmaker price saved" in text
-    five = paper.all_five(r)
-    assert "Persita Tangerang to win 2.44 (no price saved)" in five and "Madura" not in five
+    r = ready(home="Madura United", away="Persita Tangerang", league="IDN", p_h="0.2685", p_d="0.2634",
+              p_a="0.4681", odds_h="", odds_d="", odds_a="", p_o25="0.5399")
+    grade, text = picks.advice(r)
+    assert grade == "SKIP" and "no Dafabet price saved. Persita Tangerang" in text and "is worth it from" in text
+    five = picks.lowest_prices(r)
+    assert "Persita Tangerang to win 2.18 (no price saved)" in five and "Madura" not in five
     assert "Persita Tangerang Draw No Bet" in five and "Persita Tangerang or draw" in five and "our estimate" in five
 
 
@@ -49,28 +56,28 @@ def _event(dnb=(1.5, 2.4), btts_pin=None):
 
 def test_other_bet_types_use_the_same_value_rule():
     more = lambda **k: json.dumps(paper.parse_more(_event(**k)))
-    r = row(p_o25="0.55")                                  # Arsenal .50 / draw .25 / Leeds .25
+    r = ready(p_o25="0.55")                                  # Arsenal .50 / draw .25 / Leeds .25
     dnb = lambda price: next(o for o in paper.options({**r, "more": more(dnb=(price, 2.4))}) if o["name"] == "Arsenal Draw No Bet")
     assert dnb(1.54)["low"] == 1.54 and dnb(1.54)["value"] > 0.0199 > dnb(1.53)["value"]      # .5 * odds + .25 - 1
-    assert paper.advice({**r, "more": more(dnb=(1.60, 2.4))})[1].startswith("Arsenal Draw No Bet.")
-    five = paper.all_five({**r, "more": more()})
+    assert picks.advice({**r, "odds_h": "1.9", "more": more(dnb=(1.60, 2.4))})[1].startswith("Arsenal Draw No Bet, not below 1.54")
+    five = picks.lowest_prices({**r, "more": more()})
     assert "Arsenal or draw 1.36 (now 1.30)" in five and "Under 3 goals 1.81 (now 1.80)" in five
 
 
 def test_btts_is_a_bet_only_against_a_pinnacle_price():
-    r = row(p_o25="0.55", odds_h="1.5")
+    r = ready(p_o25="0.55", odds_h="1.5")
     estimate = {**r, "more": json.dumps(paper.parse_more(_event()))}
-    assert paper.advice(estimate)[0] != "BET" and "our estimate" in paper.all_five(estimate)
+    assert picks.advice(estimate)[0] != "BET" and "our estimate" in picks.lowest_prices(estimate)
     event = _event(btts_pin=(1.8, 2.05))
-    event["bookmakers"][1]["markets"][1]["outcomes"][0]["price"] = 2.1
+    for side, price in zip(event["bookmakers"][1]["markets"][1]["outcomes"], (2.0, 1.8)):
+        side["price"] = price
     priced = {**r, "more": json.dumps(paper.parse_more(event))}
-    assert paper.advice(priced)[0] == "BET" and paper.advice(priced)[1].startswith("BTTS Yes.")
+    assert picks.advice(priced)[0] == "BET" and picks.advice(priced)[1].startswith("BTTS Yes, not below")
 
 
-def test_draw_is_only_mentioned_as_a_bet():
-    near = row(odds_h="1.5", odds_a="3.0", odds_d="4.0")       # draw is 2% short, Arsenal and Leeds far off
-    assert "Draw" not in paper.advice(near)[1].replace("Draw No Bet", "")
-    assert paper.advice({**near, "odds_d": "4.2"})[1].startswith("Draw.")
+def test_draw_is_never_a_pick():
+    good_draw = ready(odds_h="1.75", odds_a="3.5", odds_d="4.2")
+    assert "Draw" not in (picks.advice(good_draw)[1] + picks.lowest_prices(good_draw)).replace("Draw No Bet", "")
 
 
 def test_whole_and_quarter_goal_lines_return_part_of_the_stake():

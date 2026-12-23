@@ -89,9 +89,9 @@ def test_today_card_and_unified_report(tmp_path, monkeypatch, capsys):
         w.writeheader()
         w.writerow({"signal_key": "OPEN_BTTS -> BTTS Yes", "outcome": "WIN", "scored_after": "Y"})
 
-    paper.today(argparse.Namespace(bankroll=3900.0, kelly_frac=0.25))
-    out_today = capsys.readouterr().out
-    assert "Liverpool v Everton" in out_today and "₹" in out_today
+    paper.today(argparse.Namespace(bankroll=3900.0))
+    out_today = capsys.readouterr().out     # paper rows of the older tracks are not shown as bets
+    assert "No upcoming fixtures" in out_today and "₹" not in out_today
 
     paper.report(argparse.Namespace())
     out_rep = capsys.readouterr().out
