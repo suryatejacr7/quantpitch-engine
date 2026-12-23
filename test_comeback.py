@@ -50,3 +50,10 @@ def test_plan_covers_cups_without_live_scores():
     row = {"home": "Galatasaray", "away": "Mus", "p_h": "0.87", "p_a": "0.04", "p_o25": "0.8", "flags": "mkt-only"}
     assert comeback.plan(row).startswith("Galatasaray (87% before kickoff): 15' 1.")
     assert comeback.plan({**row, "p_h": "0.5", "p_a": "0.25"}) is None
+
+
+def test_comeback_rule_is_strong_favourite_early_and_not_late():
+    strong, plain = (0.75, 0.10, 0.60), (0.62, 0.17, 0.55)
+    assert comeback.still_favourite(strong, 30) and not comeback.still_favourite(plain, 65)
+    alert = lambda fair, minute: comeback.alerts([live(minute=minute)], [{**WATCH[0], "fair": list(fair)}], live_board.find_watch_entry)[0]["text"]
+    assert "comeback rule fits" in alert(strong, 30) and "does not fit" in alert(plain, 65)
