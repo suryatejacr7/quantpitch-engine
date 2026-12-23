@@ -699,6 +699,8 @@ def espn_scoreboard_scores(code, start_dt, end_dt):
     slug = ODDS_LEAGUES[code][1]
     aliases = _load_aliases()
     out = []
+    if not slug:        # not on ESPN: settled from OddsPapi scores
+        return out
     try:
         events = espn_events(slug, start_dt - timedelta(days=1), end_dt + timedelta(days=1))
     except (requests.RequestException, KeyError, ValueError) as err:

@@ -35,13 +35,18 @@ EXTRA = {  # no model: live radar + optional Pinnacle price check
     "CIT": ("soccer_italy_coppa_italia", "ita.coppa_italia"),
 }
 LEAGUES = {**CORE, **EXTRA}
-# Pre-match prices only, no model and no live radar. None = The Odds API does not cover it.
-ODDS_ONLY = {"IDN": (None, "idn.1"), "BRA": ("soccer_brazil_campeonato", "bra.1")}
+# Pre-match prices only, no model and no live radar. None = that source does not cover it.
+ODDS_ONLY = {"IDN": (None, "idn.1"), "BRA": ("soccer_brazil_campeonato", "bra.1"),
+             "KSC": (None, "ksa.kings.cup"),    # Saudi King's Cup
+             "SSC": (None, None),               # Saudi Super Cup
+             "JEC": (None, None),               # Emperor Cup, Japan
+             "TKC": (None, None)}               # Turkish Cup
 ODDS_LEAGUES = {**LEAGUES, **ODDS_ONLY}
 # code -> OddsPapi tournament id (read from its /tournaments list, Dec 2026)
 ODDSPAPI = {"E0": 17, "D1": 35, "SP1": 8, "I1": 23, "F1": 34, "E1": 18, "D2": 44, "N1": 37, "P1": 238, "T1": 52,
             "UCL": 7, "UEL": 679, "SC0": 36, "B1": 38, "JPN": 196, "AUS": 136, "KSA": 955,
-            "EFL": 21, "CDR": 329, "CIT": 328, "IDN": 1015, "BRA": 325}
+            "EFL": 21, "CDR": 329, "CIT": 328, "IDN": 1015, "BRA": 325,
+            "KSC": 2110, "SSC": 2296, "JEC": 323, "TKC": 96}
 # Default odds fetch. The other extra leagues cost credits, so they need an explicit --extra.
 PRIORITY = [*CORE, "UCL", "UEL", "SC0", "B1"]
 # Both live boards: live scores, no odds and no credits. Never fetched by paper.py.

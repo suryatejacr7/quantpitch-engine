@@ -150,3 +150,8 @@ def test_without_the_second_key_nothing_changes(monkeypatch):
 def test_every_league_has_a_tournament_id():
     assert set(core.ODDSPAPI) == set(core.ODDS_LEAGUES)
     assert len(set(core.ODDSPAPI.values())) == len(core.ODDSPAPI)
+
+
+def test_cup_missing_from_espn_is_not_looked_up_there(monkeypatch):
+    monkeypatch.setattr(paper, "espn_events", lambda *a: pytest.fail("ESPN has no such league"))
+    assert paper.espn_scoreboard_scores("SSC", NOW, NOW) == []
