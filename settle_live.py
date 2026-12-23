@@ -3,6 +3,8 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from core import LIVE_LEAGUES, score_90
+
 APP = Path(__file__).resolve().parent
 ALERTS_FILE = APP / "board_alerts.csv"
 SETTLED_FILE = APP / "board_alerts_settled.csv"
@@ -14,11 +16,7 @@ SLUG_MAP = {
     "UCL": "uefa.champions", "UEL": "uefa.europa", "UECL": "uefa.europa.conf",
     "MLS": "usa.1", "JPN": "jpn.1", "AUS": "aus.1",
 }
-try:
-    from core import LIVE_LEAGUES
-    SLUG_MAP.update(LIVE_LEAGUES)
-except Exception:
-    pass
+SLUG_MAP.update(LIVE_LEAGUES)
 
 SETTLED_FIELDS = [
     "logged_at_ist", "match_id", "league", "minute", "home", "away",
@@ -36,15 +34,7 @@ def fetch_final_score(item):
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=8) as r:
             data = json.loads(r.read().decode("utf-8"))
-        comp = data.get("header", {}).get("competitions", [{}])[0]
-        st_name = comp.get("status", {}).get("type", {}).get("name", "")
-        if st_name not in ("STATUS_FULL_TIME", "STATUS_FINAL"):
-            return match_id, None
-        scores = {}
-        for c in comp.get("competitors", []):
-            scores[c.get("homeAway")] = int(c.get("score") or 0)
-        if "home" in scores and "away" in scores:
-            return match_id, (scores["home"], scores["away"])
+        return match_id, score_90(data["header"]["competitions"][0])
     except Exception:
         pass
     return match_id, None

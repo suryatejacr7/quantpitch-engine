@@ -28,7 +28,7 @@ import pandas as pd
 import requests
 
 import oddspapi
-from core import CORE, HERE, ODDS_LEAGUES, PRIORITY, DixonColes, blend, devig, ev, kelly, load_matches
+from core import CORE, HERE, ODDS_LEAGUES, PRIORITY, DixonColes, blend, devig, ev, kelly, load_matches, score_90
 
 IST = timezone(timedelta(hours=5, minutes=30))
 DATA_DIR = Path(os.environ.get("PAPERBOOK_DIR", HERE))
@@ -620,14 +620,10 @@ def mark(r, result):
     r["pnl"] = round({"won": float(r["odds"]) - 1, "lost": -1.0, "push": 0.0}[result] * float(r["units"]), 3)
 
 def espn_final(code, event_id):
-    """(home, away) full-time score, or None if not final or decided after 90 minutes."""
+    """(home, away) after 90 minutes, or None if the match is not finished."""
     try:
         r = requests.get(f"{ESPN_URL}/{ODDS_LEAGUES[code][1]}/summary", params={"event": event_id}, timeout=8)
-        comp = r.json()["header"]["competitions"][0]
-        if comp["status"]["type"]["name"] not in ("STATUS_FULL_TIME", "STATUS_FINAL"):
-            return None
-        side = {c["homeAway"]: int(c["score"]) for c in comp["competitors"]}
-        return side["home"], side["away"]
+        return score_90(r.json()["header"]["competitions"][0])
     except (requests.RequestException, KeyError, ValueError, IndexError):
         return None
 
@@ -655,7 +651,8 @@ def espn_scoreboard_scores(code, start_dt, end_dt):
     for ev_ in events:
         try:
             comp = ev_["competitions"][0]
-            if comp["status"]["type"]["name"] not in ("STATUS_FULL_TIME", "STATUS_FINAL"):
+            status = comp["status"]["type"]["name"]
+            if status not in ("STATUS_FULL_TIME", "STATUS_FINAL", "STATUS_FINAL_AET", "STATUS_FINAL_PEN"):
                 continue
             sides = {}
             for c in comp["competitors"]:
@@ -663,8 +660,12 @@ def espn_scoreboard_scores(code, start_dt, end_dt):
                 names = [t.get("displayName"), t.get("shortDisplayName"), t.get("name")]
                 sides[c["homeAway"]] = (_team_keys(names, aliases), int(c["score"]))
             if "home" in sides and "away" in sides:
-                out.append((iso(ev_["date"]), sides["home"][0], sides["away"][0],
-                            sides["home"][1], sides["away"][1]))
+                score = sides["home"][1], sides["away"][1]
+                if status.endswith(("_AET", "_PEN")):     # this feed has no score by period, the summary does
+                    score = espn_final(code, ev_["id"])
+                    if score is None:
+                        continue
+                out.append((iso(ev_["date"]), sides["home"][0], sides["away"][0], *score))
         except (KeyError, ValueError, IndexError, TypeError):
             continue
     return out
