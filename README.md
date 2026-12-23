@@ -1,6 +1,6 @@
 # AI_DAFA v2: paper-trading football forecaster and live radar
 
-Research tool. It places no bets and suggests no stakes.
+Research tool. It places no bets. Only the daily picks suggest stakes.
 
 ## Daily picks (AI_DAFA 3)
     python picks.py nightly                  # after `signals`: forecast, paper log, PICKS.md, phone message
@@ -32,6 +32,16 @@ The BET profit could be luck. Taking the best price among all bookmakers did bet
 prices for them are missing or rarely passed the rule. They keep the older rule (2% over Pinnacle) and a small stake.
 Cups and extra leagues use the price with general corrections only, and were not part of the test: they need the
 2% margin and always get the small stake.
+
+## Stakes and the tier ladder
+Stakes are a share of the current bankroll: main (wins at 60%+ in the ten tested leagues) / small (all other bets).
+Level 1: 3% / 1.5%. Level 2: 4% / 2% after 50 finished picks. Level 3: 5% / 2.5% after 100. Level 4: 7% / 3.5% after 200.
+Every level above 1 also needs a profit and an average closing-line value above zero (at least 25 closing prices), checked daily,
+so it goes down by itself too. At most 12% a day; 2% / 1% below ₹1,800; never below ₹1,200.
+
+The tiers (S, A, B by favourite price and opponent ratio) were tested on 37,000 matches: they sort matches by safety but every
+tier loses 1.6% to 3.3% at one bookmaker's prices, so a tier alone is not a reason to bet. The half-time table gives lowest live
+prices for tier S, A and B favourites; no live prices are on file, so its profit is unknown.
 
 ## Leagues
 - Core (modelled): E0 D1 SP1 I1 F1 E1 D2 N1 P1 T1
