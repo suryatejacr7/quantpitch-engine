@@ -21,7 +21,7 @@ ENGINE = "suryatejacr7/quantpitch-engine"
 LEDGER_API = "https://api.github.com/repos/suryatejacr7/quantpitch-ledger"
 VERSION = ".engine_version"     # the commit the Drive folder was last filled from
 IST = timezone(timedelta(hours=5, minutes=30))
-OLD_AFTER_HOURS = 20
+OLD_AFTER_HOURS = 26     # the job runs once a day, sometimes hours late
 
 def git(*args, ok=True):
     r = subprocess.run(["git", *args], cwd=CLONE, capture_output=True, text=True)
