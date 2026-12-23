@@ -48,6 +48,7 @@ def parse_header_teams(header: str):
 
 def saved_fixtures(hours):
     """Matches in the saved slate (PAPERBOOK_DIR, or this folder) kicking off within `hours`. No credits."""
+    import comeback
     import paper
     rows, start = [], paper.now()
     for r in paper.read_slate():
@@ -64,7 +65,8 @@ def saved_fixtures(hours):
             extra += f" | O2.5 {r['odds_o25']} | U2.5 {r['odds_u25']}"
         rows.append({"lg": r["league"], "home": r["home"], "away": r["away"], "h": h, "d": d, "a": a,
                      "header": f"{r['league']} | {ko.astimezone(IST):%d %b %H:%M} IST | {r['home']} v {r['away']}",
-                     "extra": extra, "advice": ": ".join(paper.advice(r))})
+                     "extra": extra, "advice": ": ".join(paper.advice(r)),
+                     "comeback": comeback.favourite(r)})
     return rows
 
 def upsert_live_watch(new_entries):
@@ -137,7 +139,7 @@ def main():
     # Always add the saved board (0 API credits; also has the cups and leagues without a model)
     for row in saved_fixtures(float(hours)):
         fx = fixtures.setdefault(f"{row['lg']}|{row['home'].lower()}|{row['away'].lower()}", row)
-        fx["advice"] = row["advice"]
+        fx["advice"], fx["comeback"] = row["advice"], row["comeback"]
     if not fixtures:
         print(f"No saved matches kick off in the next {hours}h.")
 
@@ -163,6 +165,8 @@ def main():
                 "pre_ml": info["pre_ml"], "draw_ml": info["draw_ml"], "opp_ml": info["opp_ml"],
                 "odds_ratio": info["odds_ratio"], "draw_trap": info["draw_trap"],
                 "captured_at_ist": now_iso, "header": fx["header"],
+                # pre-match chances for the favourite-behind alert (comeback.py)
+                "fair": fx["comeback"][1] if fx.get("comeback") and fx["comeback"][0] == info["fav_side"] else None,
             })
 
     for t_code, title in TIER_META:

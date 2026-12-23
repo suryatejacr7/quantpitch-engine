@@ -60,7 +60,7 @@ def grade_alert(row, ft_h, ft_a):
     my_sc, opp_sc = (sc_h, sc_a) if is_home else (sc_a, sc_h)
     scored = "Y" if my_ft > my_sc else "N"
 
-    if sig_type == "TRAILING_SIEGE" or (sig_type.startswith("CLASS_GAP_HT") and my_sc < opp_sc):
+    if sig_type in ("TRAILING_SIEGE", "FAV_BEHIND") or (sig_type.startswith("CLASS_GAP_HT") and my_sc < opp_sc):
         outcome = "WIN" if my_ft >= opp_ft else "LOSS"
         return ("1X" if is_home else "X2"), outcome, scored
 
@@ -76,6 +76,7 @@ def grade_alert(row, ft_h, ft_a):
 MEANING = {   # signal family -> (what it means, the bet it is graded on)
     "CLASS_GAP_HT": ("a strong favourite is level or one behind around half time", "Draw No Bet, or win-or-draw if behind"),
     "EARLY_PUSH": ("a team is attacking much more in the first 35 minutes but is not ahead", "Draw No Bet on that team"),
+    "FAV_BEHIND": ("a strong favourite before kickoff is one goal behind", "win or draw for the favourite"),
     "OPEN_BTTS": ("both teams are attacking and at least one has not scored", "Both Teams To Score"),
     "OPEN_GAME": ("lots of shots on target but at most two goals", "one more goal (Over)"),
     "RED_CARD": ("the other team is a player down and this team is not ahead", "Draw No Bet on this team"),

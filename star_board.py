@@ -19,6 +19,7 @@ import urllib.request
 from collections import defaultdict
 from datetime import datetime
 
+import comeback
 import live_board
 from core import LIVE_LEAGUES
 
@@ -77,7 +78,8 @@ def settled_since_replay():
         return []
     since = json.loads(RECORD.read_text(encoding="utf-8"))["through"] if RECORD.exists() else ""
     with SETTLED.open(newline="", encoding="utf-8") as f:
-        return [r for r in csv.DictReader(f) if r["logged_at_ist"][:10] > since]
+        return [r for r in csv.DictReader(f) if r["logged_at_ist"][:10] > since
+                and not r["signal_key"].startswith(comeback.KEY)]    # it has its own estimate
 
 def rate(row):
     """(family, baseline) of one settled alert."""
@@ -197,9 +199,19 @@ class Notifier:
                 if self.sender(f"* {m}", text, 3):
                     self.starred.add(key)
 
+    def update_comebacks(self, alerts):
+        for r in alerts:
+            if r["key"] not in self.starred and self.sender(f"FAVOURITE BEHIND {match_line(r['match'])}", r["text"], 4):
+                self.starred.add(r["key"])
+
+def print_comebacks(alerts):
+    print(f"\n=== FAVOURITE BEHIND ({len(alerts)}) === strong favourites one goal down")
+    for r in alerts:
+        print(f"{match_line(r['match'])}\n     " + r["text"].replace("\n", "\n     "))
+
 # ---------------------------------------------------------------- run
 def scan(records, previous):
-    """-> (reviews, scores by star). A star is 'held' if it was on last time at the same score."""
+    """-> (reviews, scores by star, favourites behind). A star is 'held' if it was on last time at the same score."""
     rows = live_board.scan_once()
     reviews, now_on = [], {}
     for m in rows:
@@ -208,14 +220,20 @@ def scan(records, previous):
             now_on[key] = (m["H"]["g"], m["A"]["g"])
             reviews.append(review(m, text, records, previous.get(key) == now_on[key]))
     print_verified(reviews)
-    return reviews, now_on
+    behind = comeback.alerts(rows, live_board.load_live_watch(), live_board.find_watch_entry)
+    print_comebacks(behind)
+    live_board.log_new_alerts([{**r["match"], "sigs": [r["signal"]]} for r in behind])   # settled like the stars
+    return reviews, now_on, behind
 
 def watch(seconds, verified_only):
-    notifier = Notifier(live_board.load_logged_keys(), verified_only)
+    logged = live_board.load_logged_keys()
+    logged |= {(i, comeback.KEY) for i, key in logged if key.startswith(comeback.KEY)}
+    notifier = Notifier(logged, verified_only)
     previous, failed, warned = {}, 0, False
     while True:
-        reviews, previous = scan(load_records(), previous)
+        reviews, previous, behind = scan(load_records(), previous)
         notifier.update(reviews)
+        notifier.update_comebacks(behind)
         if live_board.FAILED:
             print(f"[!] Not reachable this time: {', '.join(sorted(live_board.FAILED))}")
         failed = failed + 1 if len(live_board.FAILED) == len(live_board.LEAGUES) else 0
