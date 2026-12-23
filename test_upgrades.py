@@ -1,4 +1,3 @@
-# <-- paste the test_upgrades.py code here
 import argparse
 import csv
 import warnings
@@ -97,3 +96,125 @@ def test_today_card_and_unified_report(tmp_path, monkeypatch, capsys):
     paper.report(argparse.Namespace())
     out_rep = capsys.readouterr().out
     assert "[live-board] settled 1 (1W 0P 0L | 100.0% ex-P)" in out_rep
+
+
+CLOSE_COLS = ["ch", "cd", "ca", "co", "cu", "ach", "acd", "aca", "aco", "acu"]
+
+
+def _result(**odds):
+    return argparse.Namespace(hg=2, ag=0, **{**dict.fromkeys(CLOSE_COLS, float("nan")), **odds})
+
+
+def _bet(**kw):
+    return {"track": "line", "event_id": "e1", "market": "1x2", "selection": "H", "league": "E0",
+            "kickoff_utc": "2026-12-13T15:00:00+00:00", "home": "Arsenal", "away": "Chelsea",
+            "odds": "2.2", "units": "1", "status": "open", "clv": "", **kw}
+
+
+def test_clv_prefers_pinnacle_then_market_average():
+    avg = dict(ach=2.1, acd=3.4, aca=3.6)
+    r = _bet()
+    paper.settle_row(r, _result(ch=2.0, cd=3.5, ca=4.0, **avg))
+    assert r["close_utc"] == "football-data closing"
+    r = _bet()
+    paper.settle_row(r, _result(**avg))
+    assert r["close_utc"] == "football-data avg closing"
+    assert np.isclose(r["clv"], 2.2 * core.devig([2.1, 3.4, 3.6])[0] - 1, atol=1e-3)
+    r = _bet()
+    paper.settle_row(r, _result())
+    assert r["clv"] == ""
+
+
+def test_merge_keeps_each_bet_once_and_prefers_settled(tmp_path, monkeypatch):
+    monkeypatch.setattr(paper, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(paper, "LEDGER", tmp_path / "other.csv")
+    paper.write_ledger([_bet(status="won", pnl="1.2"), _bet(event_id="e2"), _bet(event_id="e3")])
+    monkeypatch.setattr(paper, "LEDGER", tmp_path / "ledger.csv")
+    paper.write_ledger([_bet(), _bet(event_id="e2", status="lost", pnl="-1")])
+    args = argparse.Namespace(file=str(tmp_path / "other.csv"))
+    paper.merge(args)
+    paper.merge(args)   # repeating changes nothing
+    assert [(r["event_id"], r["status"]) for r in paper.read_ledger()] == [
+        ("e1", "won"), ("e2", "lost"), ("e3", "open")]
+
+
+def test_out_of_credits_stops_paid_calls(monkeypatch):
+    calls = []
+
+    class Reply:
+        status_code, text, headers = 401, '{"error_code":"OUT_OF_USAGE_CREDITS"}', {}
+
+    monkeypatch.setenv("ODDS_API_KEY", "test-key")
+    monkeypatch.setattr(paper, "ODDS_MIN_INTERVAL", 0)
+    monkeypatch.setattr(paper, "OUT_OF_CREDITS", False)
+    monkeypatch.setattr(paper.requests, "get", lambda url, **kw: calls.append(url) or Reply())
+    paper.fetch_odds("soccer_epl")
+    paper.fetch_odds("soccer_spain_la_liga")
+    assert len(calls) == 1
+    paper.odds_get("soccer_epl/events")   # free, so still allowed
+    assert len(calls) == 2
+
+
+def test_settle_uses_free_scores_before_paid_ones(tmp_path, monkeypatch):
+    monkeypatch.setattr(paper, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(paper, "LEDGER", tmp_path / "ledger.csv")
+    monkeypatch.setenv("ODDS_API_KEY", "test-key")
+    ko = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
+    paper.write_ledger([_bet(league="SC0", home="Rangers", away="Hearts", kickoff_utc=ko)])
+    monkeypatch.setattr(paper, "espn_scoreboard_scores",
+                        lambda lg, s, e: [(paper.iso(ko), {"rangers"}, {"hearts"}, 2, 0)])
+    paid = []
+    monkeypatch.setattr(paper, "odds_get", lambda path, **kw: paid.append(path) or [])
+    paper.settle(argparse.Namespace(source="auto", file=None))
+    assert paper.read_ledger()[0]["status"] == "won" and paid == []
+
+
+def _signals_ledger(tmp_path, monkeypatch, weight):
+    """Run `signals` on one mocked fixture and return the tracks that were logged."""
+    monkeypatch.setattr(paper, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(paper, "LEDGER", tmp_path / "ledger.csv")
+    monkeypatch.setattr(paper, "HERE", tmp_path)
+    (tmp_path / "weights.json").write_text(f'{{"1x2": {weight}, "ou": {weight}}}')
+    monkeypatch.setenv("ODDS_API_KEY", "test-key")
+
+    class Model:
+        idx = {"Arsenal": 0, "Chelsea": 1}
+        ready = staticmethod(lambda h, a: True)
+        predict = staticmethod(lambda h, a: {"H": .52, "D": .25, "A": .23, "O": .5, "U": .5,
+                                             "BTTS": .5, "xg_h": 1.5, "xg_a": 1.1})
+
+    prices = lambda key, h, d, a: {"key": key, "markets": [{"key": "h2h", "outcomes": [
+        {"name": "Arsenal", "price": h}, {"name": "Draw", "price": d}, {"name": "Chelsea", "price": a}]}]}
+    ko = (datetime.now(timezone.utc) + timedelta(hours=5)).isoformat()
+    monkeypatch.setattr(paper, "load_matches", lambda *a, **k: pd.DataFrame({"date": [pd.Timestamp.today()]}))
+    monkeypatch.setattr(paper, "fit_models", lambda d, codes: {"E0": Model})
+    monkeypatch.setattr(paper, "has_fixture", lambda c, h: True)
+    monkeypatch.setattr(paper, "fetch_odds", lambda sport: [{
+        "id": "x", "commence_time": ko, "home_team": "Arsenal", "away_team": "Chelsea",
+        "bookmakers": [prices("pinnacle", 2.0, 3.5, 4.0), prices("soft", 2.3, 3.4, 3.8)]}])
+    paper.signals(argparse.Namespace(leagues="E0", extra=False, hours=24, source="auto", file=None))
+    return sorted(r["track"] for r in paper.read_ledger())
+
+
+def test_model_track_only_logged_when_model_has_weight(tmp_path, monkeypatch, capsys):
+    (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
+    assert _signals_ledger(tmp_path / "a", monkeypatch, 0.0) == ["line"]
+    assert _signals_ledger(tmp_path / "b", monkeypatch, 0.3) == ["line", "model"]
+    capsys.readouterr()
+    paper.today(argparse.Namespace(clean=True))
+    out = capsys.readouterr().out
+    assert "model weight 30% (1X2)" in out and "| model 52/25/23" in out
+    import shortlist
+    assert [(r["home"], r["h"]) for r in shortlist.parse_today_board(out)] == [("Arsenal", 2.3)]
+
+
+def test_espn_is_asked_by_month_not_by_range(monkeypatch):
+    asked = []
+
+    class Reply:
+        raise_for_status = staticmethod(lambda: None)
+        json = staticmethod(lambda: {"events": []})
+
+    monkeypatch.setattr(paper.requests, "get", lambda url, params, **kw: asked.append(params["dates"]) or Reply())
+    paper.espn_events("eng.1", datetime(2026, 12, 30), datetime(2027, 1, 2))
+    assert asked == ["202612", "202701"]

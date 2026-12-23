@@ -35,6 +35,8 @@ EXTRA = {  # no model: live radar + optional Pinnacle price check
     "CIT": ("soccer_italy_coppa_italia", "ita.coppa_italia"),
 }
 LEAGUES = {**CORE, **EXTRA}
+# Default odds fetch. The other extra leagues cost credits, so they need an explicit --extra.
+PRIORITY = [*CORE, "UCL", "UEL", "SC0", "B1"]
 # Chosen on 2019-22 data of E0, E1, D2, N1, P1 only (see backtest.py --tune)
 PARAMS = {"xi": 0.0019, "l2": 1.5, "l2_home": 40.0, "sot": 0.5}
 HERE = Path(__file__).resolve().parent
@@ -42,7 +44,8 @@ CACHE = HERE / "cache"
 GITHUB_CSV = ("https://raw.githubusercontent.com/xgabora/Club-Football-Match-Data-2000-2025/"
               "main/data/Matches.csv")
 COLS = ["league", "date", "home", "away", "hg", "ag", "hst", "ast",
-        "oh", "od", "oa", "oo", "ou", "ch", "cd", "ca", "co", "cu"]
+        "oh", "od", "oa", "oo", "ou", "ch", "cd", "ca", "co", "cu",
+        "ach", "acd", "aca", "aco", "acu"]   # c* = Pinnacle closing, ac* = market-average closing
 
 # ---------------------------------------------------------------- data
 def _season_codes(first=2016, today=None):
@@ -55,7 +58,8 @@ def _from_football_data(refresh=False):
     names = {"Date": "date", "HomeTeam": "home", "AwayTeam": "away", "FTHG": "hg", "FTAG": "ag",
              "HST": "hst", "AST": "ast", "B365H": "oh", "B365D": "od", "B365A": "oa",
              "B365>2.5": "oo", "B365<2.5": "ou", "PSCH": "ch", "PSCD": "cd", "PSCA": "ca",
-             "PC>2.5": "co", "PC<2.5": "cu"}
+             "PC>2.5": "co", "PC<2.5": "cu", "AvgCH": "ach", "AvgCD": "acd", "AvgCA": "aca",
+             "AvgC>2.5": "aco", "AvgC<2.5": "acu"}
     frames, codes = [], _season_codes()
     for lg in CORE:
         for s in codes:

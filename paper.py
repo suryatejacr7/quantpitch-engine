@@ -1,4 +1,3 @@
-# <-- paste the updated paper.py code here
 """AI_DAFA v2: paper-trading CLI. No real money is staked anywhere in this project.
 
   python paper.py signals    fair odds, minimum +3% EV prices, log paper signals
@@ -8,6 +7,7 @@
   python paper.py report     ROI, closing-line value, and live-board audit
   python paper.py alerts     live pressure radar (information only)
   python paper.py log-live   paper-log a live alert with the odds you saw
+  python paper.py merge      fold another ledger.csv into this one (--file other.csv)
 """
 import argparse
 import csv
@@ -27,7 +27,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from core import CORE, EXTRA, HERE, LEAGUES, DixonColes, blend, devig, ev, kelly, load_matches
+from core import CORE, EXTRA, HERE, LEAGUES, PRIORITY, DixonColes, blend, devig, ev, kelly, load_matches
 
 IST = timezone(timedelta(hours=5, minutes=30))
 DATA_DIR = Path(os.environ.get("PAPERBOOK_DIR", HERE))
@@ -40,6 +40,7 @@ MAX_GAP = 0.12          # model and market further apart than this: flag, do not
 MIN_ODDS = 1.45         # skip heavy chalk with razor-thin breakeven margins
 MAX_ODDS = 4.50         # cap longshot noise (9.00-19.00 underdogs distort EV & daily cap)
 MODEL_BLEND_W = 0.40    # max weight on raw model prob before computing model-track EV
+MIN_MODEL_W = 0.01      # below this the "model" track is only the market again, so it is not logged
 DAILY_CAP_UNITS = 10    # flat 1 unit per signal
 SETTLE_WAIT_HOURS = 2   # wait 2h after kickoff before querying live score APIs
 DEFAULT_BANKROLL = float(os.environ.get("BANKROLL") or 3400.0)
@@ -109,7 +110,7 @@ SLATE_FIELDS = [
     "kickoff_utc", "league", "home", "away", "xg_h", "xg_a",
     "p_h", "p_d", "p_a", "p_1x", "p_x2", "p_o25", "p_btts",
     "odds_h", "odds_d", "odds_a", "odds_o25", "odds_u25",
-    "lean", "lean_p", "lean_odds", "flags",
+    "lean", "lean_p", "lean_odds", "flags", "model_h", "model_d", "model_a",
 ]
 
 def read_slate():
@@ -192,6 +193,8 @@ def _build_slate_row(lg, ko, home, away, p, markets, weights):
         "odds_h": oh, "odds_d": od, "odds_a": oa, "odds_o25": oo, "odds_u25": ou,
         "lean": lean, "lean_p": round(float(lean_p), 4) if lean_p else "",
         "lean_odds": lean_odds, "flags": " | ".join(flags),
+        "model_h": round(float(p["H"]), 4) if p else "", "model_d": round(float(p["D"]), 4) if p else "",
+        "model_a": round(float(p["A"]), 4) if p else "",
     }
 
 def api_key():
@@ -203,10 +206,13 @@ def api_key():
 _ODDS_LOCK = threading.Lock()
 _LAST_ODDS_CALL = 0.0
 ODDS_MIN_INTERVAL = 1.1  # spacing between Odds API calls to avoid 429 EXCEEDED_FREQ_LIMIT
+OUT_OF_CREDITS = False   # set on the first OUT_OF_USAGE_CREDITS reply; later paid calls are skipped
 
 def odds_get(path, **params):
     """GET from The Odds API with rate-limiting and 429 backoff. Never prints the key."""
-    global _LAST_ODDS_CALL
+    global _LAST_ODDS_CALL, OUT_OF_CREDITS
+    if OUT_OF_CREDITS and not path.endswith("/events"):   # the events list is free
+        return None
     for attempt in range(4):
         with _ODDS_LOCK:
             wait = ODDS_MIN_INTERVAL - (time.monotonic() - _LAST_ODDS_CALL)
@@ -224,6 +230,9 @@ def odds_get(path, **params):
                 continue
         if r.status_code != 200:
             print(f"[!] Odds API error {r.status_code} for {path}: {r.text[:150]}")
+            if "OUT_OF_USAGE_CREDITS" in r.text:
+                OUT_OF_CREDITS = True
+                print("[!] No Odds API credits left: skipping the remaining paid calls in this run.")
             return None
         cost = r.headers.get("x-requests-last")
         if cost and cost != "0":
@@ -234,6 +243,17 @@ def odds_get(path, **params):
 def fetch_odds(sport):
     return odds_get(f"{sport}/odds", regions="eu", markets="h2h,totals", oddsFormat="decimal") or []
 
+def espn_events(slug, start, end):
+    """Scoreboard events for every month touched. ESPN answers 400 to date ranges, so ask by month."""
+    months = pd.period_range(f"{start:%Y-%m}", f"{end:%Y-%m}", freq="M")
+    events = []
+    for month in months:
+        r = requests.get(f"{ESPN_URL}/{slug}/scoreboard", timeout=10,
+                         params={"dates": month.strftime("%Y%m"), "limit": 300})
+        r.raise_for_status()
+        events += r.json()["events"]
+    return events
+
 def has_fixture(code, hours, at=None):
     """Free check before spending quota. ESPN first, the free Odds API events list as backup."""
     at = at or now()
@@ -241,10 +261,7 @@ def has_fixture(code, hours, at=None):
     end = at + timedelta(hours=hours)
     inside = lambda s: at < iso(s) <= end
     try:
-        r = requests.get(f"{ESPN_URL}/{slug}/scoreboard", timeout=6, params={
-            "dates": f"{at - timedelta(days=1):%Y%m%d}-{end + timedelta(days=1):%Y%m%d}", "limit": 300})
-        r.raise_for_status()
-        return any(inside(e["date"]) for e in r.json()["events"])
+        return any(inside(e["date"]) for e in espn_events(slug, at, end))
     except (requests.RequestException, KeyError, ValueError):
         events = odds_get(f"{sport}/events")
         if events is None:
@@ -259,7 +276,7 @@ def pick_leagues(args):
         if bad:
             raise SystemExit(f"Unknown league codes {bad}. Valid: {', '.join(LEAGUES)}")
         return codes
-    return list(CORE) + (list(EXTRA) if args.extra else [])
+    return list(LEAGUES) if args.extra else list(PRIORITY)
 
 def min_odds(fair):
     """Lowest price giving TARGET_EV against no-vig 1X2 probabilities (H, D, A)."""
@@ -332,11 +349,12 @@ def parse_event(ev_):
                        "best": best, "book": book}
     return out
 
+def model_weight(market, weights):
+    return min(float(weights.get("1x2" if market == "1x2" else "ou", MODEL_BLEND_W)), MODEL_BLEND_W)
+
 def shrunk_model_probs(mp, base, market, weights):
     """Shrink raw model probabilities toward market using log-pool blend (capped at MODEL_BLEND_W)."""
-    key = "1x2" if market == "1x2" else "ou"
-    w = min(float(weights.get(key, MODEL_BLEND_W)), MODEL_BLEND_W)
-    return blend(mp, base, w)
+    return blend(mp, base, model_weight(market, weights))
 
 # ---------------------------------------------------------------- commands
 def signals(args):
@@ -413,7 +431,7 @@ def signals(args):
                     if not price or not (min_o <= price <= max_o):
                         continue
                     tracks = []
-                    if p_shrunk is not None and gap <= MAX_GAP:
+                    if p_shrunk is not None and gap <= MAX_GAP and model_weight(name, weights) >= MIN_MODEL_W:
                         tracks.append(("model", ev(p_shrunk[i], price)))
                     if ref is not None:
                         tracks.append(("line", ev(ref[i], price)))
@@ -461,6 +479,10 @@ def today(args):
         slate.sort(key=lambda r: -float(r["lean_p"] or 0))
         print(f"\n=== FULL MATCH BOARD ({len(slate)} Upcoming Fixtures — Sorted by Win %, No EV Filter) ===")
         shdr = f"{'KO (IST)':<13} {'LG':<4} {'MATCH':<28} {'xG':<9} {'H/D/A %':<11} {'O2.5':>5} {'BTTS':>5} {'MKT H/D/A':<17} {'TOP LEAN & NOTES'}"
+        weights = json.loads((HERE / "weights.json").read_text())
+        print(f"H/D/A %, O2.5 and TOP LEAN: market prices without margin, model weight "
+              f"{model_weight('1x2', weights):.0%} (1X2) / {model_weight('ou25', weights):.0%} (O2.5)."
+              " xG, BTTS and 'model': our model only, which trails the market in backtests.")
         print(shdr)
         print("-" * len(shdr))
         for r in slate:
@@ -475,7 +497,9 @@ def today(args):
             lp = f" ({round(float(r['lean_p'])*100)}%)" if r.get("lean_p") else ""
             lo = f" @{r['lean_odds']}" if r.get("lean_odds") else ""
             fl = f"  [{r['flags']}]" if r.get("flags") else ""
-            print(f"{ko_ist:<13} {r['league']:<4} {match:<28} {xg:<9} {hda:<11} {o25:>5} {btts:>5} {mkt:<17} {r['lean']}{lp}{lo}{fl}")
+            raw = (" | model " + "/".join(f"{float(r[k]) * 100:.0f}" for k in ("model_h", "model_d", "model_a"))
+                   if r.get("model_h") else "")
+            print(f"{ko_ist:<13} {r['league']:<4} {match:<28} {xg:<9} {hda:<11} {o25:>5} {btts:>5} {mkt:<17} {r['lean']}{lp}{lo}{fl}{raw}")
     if getattr(args, "clean", False):
         if not slate:
             print("No upcoming fixtures on the board.")
@@ -537,12 +561,16 @@ def close(args):
 def _backfill_clv(r, g):
     if r.get("clv"):
         return
-    cols, sels = ([g.ch, g.cd, g.ca], "HDA") if r["market"] == "1x2" else ([g.co, g.cu], "OU")
-    p = devig(cols) if all(pd.notna(c) for c in cols) else None
-    if p is not None:
-        r["close_p"] = round(float(p[sels.index(r["selection"])]), 4)
-        r["close_utc"] = "football-data closing"
-        r["clv"] = round(float(r["odds"]) * r["close_p"] - 1, 4)
+    # Pinnacle closing first; the 2026-27 files dropped it, so fall back to the market average.
+    keys, sels = (("ch", "cd", "ca"), "HDA") if r["market"] == "1x2" else (("co", "cu"), "OU")
+    for prefix, source in (("", "football-data closing"), ("a", "football-data avg closing")):
+        cols = [getattr(g, prefix + k, None) for k in keys]
+        p = devig(cols) if all(pd.notna(c) for c in cols) else None
+        if p is not None:
+            r["close_p"] = round(float(p[sels.index(r["selection"])]), 4)
+            r["close_utc"] = source
+            r["clv"] = round(float(r["odds"]) * r["close_p"] - 1, 4)
+            return
 
 def settle_row(r, g):
     """Settle one ledger row from a results row g (mutates r)."""
@@ -604,12 +632,9 @@ def espn_scoreboard_scores(code, start_dt, end_dt):
     aliases = _load_aliases()
     out = []
     try:
-        r = requests.get(f"{ESPN_URL}/{slug}/scoreboard", timeout=10, params={
-            "dates": f"{start_dt - timedelta(days=1):%Y%m%d}-{end_dt + timedelta(days=1):%Y%m%d}",
-            "limit": 300})
-        r.raise_for_status()
-        events = r.json().get("events", [])
-    except (requests.RequestException, ValueError):
+        events = espn_events(slug, start_dt - timedelta(days=1), end_dt + timedelta(days=1))
+    except (requests.RequestException, KeyError, ValueError) as err:
+        print(f"[!] {code}: ESPN scores unavailable ({type(err).__name__})")
         return out
     for ev_ in events:
         try:
@@ -655,25 +680,8 @@ def settle(args):
             if len(hit) == 1:
                 _backfill_clv(r, next(hit.itertuples()))
 
-    # 2. Instant settlement via The Odds API /scores (strict event_id match) for CORE + EXTRA
+    # 2. Free ESPN scoreboard for any still-open CORE + EXTRA rows (>2h post-kickoff)
     cutoff = cur - timedelta(hours=SETTLE_WAIT_HOURS)
-    recent_floor = cur - timedelta(days=3)
-    odds_due = [r for r in due if r["status"] == "open" and r["track"] != "live"
-                and r["league"] in LEAGUES and recent_floor <= iso(r["kickoff_utc"]) <= cutoff]
-    if odds_due and os.environ.get("ODDS_API_KEY"):
-        for lg in sorted({r["league"] for r in odds_due}):
-            scores = {e["id"]: e for e in odds_get(f"{LEAGUES[lg][0]}/scores", daysFrom=3) or []}
-            for r in [r for r in odds_due if r["league"] == lg and r["status"] == "open"]:
-                e = scores.get(r["event_id"])
-                if not e or not e.get("completed") or not e.get("scores"):
-                    continue
-                s = {x["name"]: int(x["score"]) for x in e["scores"]}
-                if e["home_team"] in s and e["away_team"] in s:
-                    settle_row(r, argparse.Namespace(hg=s[e["home_team"]], ag=s[e["away_team"]],
-                                                     ch=None, cd=None, ca=None, co=None, cu=None))
-                    n += 1
-
-    # 3. Free ESPN scoreboard fallback for any still-open CORE + EXTRA rows (>2h post-kickoff)
     espn_due = [r for r in due if r["status"] == "open" and r["track"] != "live"
                 and r["league"] in LEAGUES and iso(r["kickoff_utc"]) <= cutoff]
     if espn_due:
@@ -693,6 +701,23 @@ def settle(args):
                                                      ch=None, cd=None, ca=None, co=None, cu=None))
                     n += 1
 
+    # 3. Last resort, 2 credits per league: The Odds API /scores (strict event_id match) for CORE + EXTRA
+    recent_floor = cur - timedelta(days=3)
+    odds_due = [r for r in due if r["status"] == "open" and r["track"] != "live"
+                and r["league"] in LEAGUES and recent_floor <= iso(r["kickoff_utc"]) <= cutoff]
+    if odds_due and os.environ.get("ODDS_API_KEY"):
+        for lg in sorted({r["league"] for r in odds_due}):
+            scores = {e["id"]: e for e in odds_get(f"{LEAGUES[lg][0]}/scores", daysFrom=3) or []}
+            for r in [r for r in odds_due if r["league"] == lg and r["status"] == "open"]:
+                e = scores.get(r["event_id"])
+                if not e or not e.get("completed") or not e.get("scores"):
+                    continue
+                s = {x["name"]: int(x["score"]) for x in e["scores"]}
+                if e["home_team"] in s and e["away_team"] in s:
+                    settle_row(r, argparse.Namespace(hg=s[e["home_team"]], ag=s[e["away_team"]],
+                                                     ch=None, cd=None, ca=None, co=None, cu=None))
+                    n += 1
+
     # 4. Live track rows (manual log-live entries)
     for r in [r for r in due if r["track"] == "live"]:
         final = espn_final(r["league"], r["event_id"])
@@ -706,6 +731,31 @@ def settle(args):
     write_ledger(rows)
     left = sum(r["status"] == "open" for r in rows)
     print(f"Settled {n}. Still open: {left}")
+
+def merge(args):
+    """Fold another ledger into this one. Each bet is kept once; a settled copy beats an open one."""
+    if not args.file:
+        raise SystemExit("Use: python paper.py merge --file other_ledger.csv")
+    with open(args.file, newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        other = list(reader)
+    if not set(FIELDS) <= set(reader.fieldnames or []):
+        raise SystemExit(f"{args.file} is not a ledger file")
+    key = lambda r: (r["track"], r["event_id"], r["market"], r["selection"])
+    rows, added, updated = read_ledger(), 0, 0
+    at = {key(r): i for i, r in enumerate(rows)}
+    for r in other:
+        i = at.get(key(r))
+        if i is None:
+            at[key(r)] = len(rows)
+            rows.append(r)
+            added += 1
+        elif rows[i]["status"] == "open" and r["status"] != "open":
+            rows[i] = r
+            updated += 1
+    if added or updated:
+        write_ledger(rows)
+    print(f"Merged {args.file}: {added} added, {updated} updated, {len(rows)} total")
 
 def live_summary(rows):
     t = [r for r in rows if r["track"] == "live"]
@@ -771,12 +821,12 @@ def report(args):
 def main():
     import radar
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["signals", "today", "close", "settle", "report", "alerts", "log-live"])
+    ap.add_argument("command", choices=["signals", "today", "close", "settle", "report", "alerts", "log-live", "merge"])
     ap.add_argument("--source", default="auto", choices=["auto", "fd", "github"])
-    ap.add_argument("--file", help="local Matches.csv")
+    ap.add_argument("--file", help="local Matches.csv; merge: the other ledger")
     ap.add_argument("--hours", type=int, default=36, help="signals: look-ahead window")
     ap.add_argument("--leagues", help="signals/alerts: comma list, e.g. E0,E1,UCL")
-    ap.add_argument("--extra", action="store_true", help="signals: include the 6 extra leagues")
+    ap.add_argument("--extra", action="store_true", help="signals: every league, including JPN AUS KSA and the domestic cups")
     ap.add_argument("--min-odds", type=float, default=MIN_ODDS, help="signals: minimum odds to log")
     ap.add_argument("--max-odds", type=float, default=MAX_ODDS, help="signals: maximum odds to log")
     ap.add_argument("--bankroll", type=float, default=DEFAULT_BANKROLL, help="today: bankroll in INR")
@@ -791,7 +841,7 @@ def main():
     ap.add_argument("--result", choices=["won", "lost", "push"], help="log-live: with --mark")
     a = ap.parse_args()
     {"signals": signals, "today": today, "close": close, "settle": settle, "report": report,
-     "alerts": radar.alerts, "log-live": radar.log_live}[a.command](a)
+     "alerts": radar.alerts, "log-live": radar.log_live, "merge": merge}[a.command](a)
 
 if __name__ == "__main__":
     main()
