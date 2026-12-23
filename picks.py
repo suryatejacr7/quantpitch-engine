@@ -6,6 +6,7 @@
 BET   a win worth at least its price by the forecast (100%). Other bet types, and leagues outside the ten the
       forecast was tested on, must be worth 2% more than their price and get the small stake.
 LEAN  the same, up to 2% short of that. Such wins about broke even in seven seasons, so they get no stake.
+Stakes are a share of the bankroll and go up a level only when the logged bets earn it (LEVELS).
 Both kinds are logged in the ledger ("pick" and "lean"), so the results show whether the rule works.
 """
 import argparse
@@ -14,12 +15,21 @@ import math
 import forecast
 import paper
 from core import CORE, LIVE_LEAGUES
+from shortlist import classify_tier
 
 MIN_PRICE, MAX_PRICE = 1.20, 2.20       # the range the win rule was tested in
 MIN_CHANCE = 0.45
 SLACK = 0.02                            # how far short of BET a LEAN may be
 MAX_BETS = 4                            # stakes a day, best chances first
-STAKE, SMALL_STAKE = 0.02, 0.01         # share of the bankroll: tested wins at 60% or more, everything else
+# (finished bets needed, share of the bankroll for tested wins at 60% or more, share for every other bet)
+LEVELS = [(0, 0.03, 0.015), (50, 0.04, 0.02), (100, 0.05, 0.025), (200, 0.07, 0.035)]
+SAFE = (0.02, 0.01)                     # below LOW_BANKROLL
+LOW_BANKROLL, FLOOR = 1800, 1200        # never stake below the floor
+DAY_CAP = 0.12                          # share of the bankroll at stake on one day
+# Favourites of tiers S, A and B at half-time, fitted on 4,803 league matches from 2016 to 2026: log-odds = a + b * log-odds
+# of the pre-match chance. "safe" is the win at 0-0 when a draw returns the stake, and win or draw at 0-1.
+HALF_TIME = {"level": {"win": (-0.300, 0.782), "safe": (0.750, 1.023)}, "behind": {"win": (-1.419, 0.839), "safe": (-0.066, 0.713)}}
+HALF_TIME_EV = 0.03
 CUPS = {"EFL", "CDR", "CIT", "KSC", "SSC", "JEC", "TKC", "FAC", "DFB"}
 NAMES = {"E0": "Premier League", "D1": "Bundesliga", "SP1": "La Liga", "I1": "Serie A", "F1": "Ligue 1", "E1": "Championship",
          "D2": "2. Bundesliga", "N1": "Eredivisie", "P1": "Liga Portugal", "T1": "Süper Lig", "UCL": "Champions League",
@@ -71,18 +81,56 @@ def choose(r):
     near = priced or [o for o in every if not o["price"] and o["low"] >= MIN_PRICE]
     return "SKIP", max(near, key=lambda o: (o["price"] or 0) / o["low"], default=None)
 
-def card(slate, at):
+def stakes(ledger, bankroll):
+    """-> (level from 1, or 0 when the bankroll is low, main share, small share, what the next level needs)."""
+    done = [r for r in ledger if r["track"] == "pick" and r["status"] in paper.SETTLED]
+    profit = sum(float(r["pnl"]) for r in done)
+    clv = [float(r["clv"]) for r in done if r.get("clv")]
+    beats = len(clv) >= 25 and sum(clv) > 0
+    level = max(i for i, (need, *_) in enumerate(LEVELS) if not need or (len(done) >= need and profit > 0 and beats))
+    if bankroll < LOW_BANKROLL:
+        return 0, *SAFE, f"the bigger stakes return at ₹{LOW_BANKROLL:,}"
+    if level + 1 == len(LEVELS):
+        return level + 1, *LEVELS[level][1:], ""
+    need, main, _ = LEVELS[level + 1]
+    return level + 1, *LEVELS[level][1:], (
+        f"{main:.0%} after {need} finished bets that are in profit and beat the closing price on average "
+        f"(now {len(done)} finished, {profit:+.2f} units, {len(clv)} of at least 25 with a closing price)")
+
+def tier(r):
+    """Surya's ladder on Dafabet's prices: S, A, B, C, D, or "" without all three prices."""
+    price = [float(r.get(k) or 0) for k in ("odds_h", "odds_d", "odds_a")]
+    return classify_tier(*price)["tier"] if all(price) else ""
+
+def half_time(r):
+    """Lowest live prices at half-time for a tier S, A or B favourite -> (team, {state: {bet: price}}), or None."""
+    if tier(r) not in ("S", "A", "B") or not fair_price(r):
+        return None
+    home, _, away = fair_price(r)
+    p = max(home, away)
+    if p >= 1:
+        return None
+    x = math.log(p / (1 - p))
+    low = lambda a, b: math.ceil(100 * (1 + HALF_TIME_EV) * (1 + math.exp(-a - b * x)) - 1e-9) / 100
+    return r["home"] if home >= away else r["away"], {s: {k: low(*w) for k, w in bet.items()} for s, bet in HALF_TIME.items()}
+
+def card(slate, at, bankroll=3100, main=LEVELS[0][1], small=LEVELS[0][2]):
     """[(grade, bet, row, stake share)], bets first, then by chance."""
     rows = [(*choose(r), r) for r in slate if paper.iso(r["kickoff_utc"]) > at]
     order = {"BET": 0, "LEAN": 1, "SKIP": 2}
     rows.sort(key=lambda x: (order[x[0]], -(x[1]["p"] if x[1] else 0)))
-    out, used = [], {}
+    out, used, spent = [], {}, {}
+    cap = min(DAY_CAP, max(0, 1 - FLOOR / bankroll)) if bankroll > 0 else 0
     for grade, o, r in rows:
         day = paper.iso(r["kickoff_utc"]).astimezone(paper.IST).date()
         share = 0
         if grade == "BET" and used.get(day, 0) < MAX_BETS:
-            used[day] = used.get(day, 0) + 1
-            share = STAKE if o["bet"] == "Win" and o["p"] >= 0.6 and r["league"] in CORE else SMALL_STAKE
+            want = main if o["bet"] == "Win" and o["p"] >= 0.6 and r["league"] in CORE else small
+            share = max(0, min(want, cap - spent.get(day, 0)))
+            if share * bankroll < 10:       # not enough left for a real bet
+                share = 0
+            else:
+                used[day], spent[day] = used.get(day, 0) + 1, spent.get(day, 0) + share
         out.append((grade, o, r, share))
     return out
 
@@ -106,17 +154,21 @@ def _checks(r, o):
 
 def text(rows, bankroll, ledger, at):
     """The picks as Markdown."""
+    level, main, small, after = stakes(ledger, bankroll)
     when = lambda r: f"{paper.iso(r['kickoff_utc']).astimezone(paper.IST):%a %d %b, %H:%M} IST"
     title = lambda r: f"{r['home']} v {r['away']}"
     by = {g: [x for x in rows if x[0] == g] for g in ("BET", "LEAN", "SKIP")}
     lines = ["# Today's picks", "", f"Made {at.astimezone(paper.IST):%a %d %b, %H:%M} IST from saved Dafabet prices, for a bankroll of ₹{bankroll:,.0f}.",
              "Check the price before you bet. If Dafabet now pays less than **don't take below**, leave it.", ""]
+    lines += [f"**Stakes, {f'level {level} of {len(LEVELS)}' if level else 'low bankroll'}:** {main:.1%} on wins we rate 60% or more in the tested leagues, "
+              f"{small:.1%} on other bets, at most {DAY_CAP:.0%} a day." + (f" Next: {after}." if after else ""), ""]
     lines += [f"## Bets ({len(by['BET'])})", ""]
     if not by["BET"]:
         lines += ["None at the saved prices. That is normal on some days.", ""]
     for n, (_, o, r, share) in enumerate(by["BET"], 1):
-        stake = f"₹{max(10, round(share * bankroll / 10) * 10):,.0f}" if share else "none, the daily limit is reached"
-        lines += [f"### {n}. {o['name']}", f"{title(r)} · {NAMES.get(r['league'], r['league'])} · {when(r)}", "",
+        stake = f"₹{math.floor(share * bankroll / 10 + 0.5 + 1e-9) * 10:,.0f}" if share else "none, the daily or floor limit is reached"
+        group = f" · Tier {t}" if (t := tier(r)) else ""
+        lines += [f"### {n}. {o['name']}", f"{title(r)} · {NAMES.get(r['league'], r['league'])}{group} · {when(r)}", "",
                   f"- **Dafabet price:** {o['price']:.2f}", f"- **Don't take below:** {o['low']:.2f}", f"- **Stake:** {stake}",
                   f"- **Why:** we make it {o['p']:.0%}, and the price only needs {1 / o['price']:.0%}."]
         lines += [f"- **Check:** {c}"] if (c := _checks(r, o)) else []
@@ -133,6 +185,15 @@ def text(rows, bankroll, ledger, at):
                    if o else "no usable price")
             lines.append(f"- {title(r)}, {when(r)}: {why}")
         lines.append("")
+    live = [(r, h) for _, _, r, _ in rows if (h := half_time(r))]
+    if live:
+        live.sort(key=lambda x: x[0]["kickoff_utc"])
+        lines += [f"## Favourites to watch at half-time ({len(live)})", "",
+                  "For minutes 45 to 50, with no red card for the favourite. Take only these live prices or higher. History gives the chances, "
+                  "but not the live prices of the time, so profit is not proven. Use the small stake.", "",
+                  "| Favourite | Tier | Kickoff | 0-0: to win | 0-0: Draw No Bet | 0-1 down: win or draw | 0-1 down: to win |", "|---|---|---|---|---|---|---|"]
+        lines += [f"| {team} | {tier(r)} | {when(r)} | {h['level']['win']:.2f} | {h['level']['safe']:.2f} | {h['behind']['safe']:.2f} | {h['behind']['win']:.2f} |"
+                  for r, (team, h) in live] + [""]
     lines += ["## How the picks are doing (on paper)", ""]
     for track, name in (("pick", "Bets"), ("lean", "Leans")):
         t = [r for r in ledger if r["track"] == track]
@@ -169,7 +230,7 @@ def nightly(bankroll):
             print(f"[!] No recent form in the forecast: {err}")
     add_forecast(slate, past)
     paper.write_slate(slate)
-    rows = card(slate, at)
+    rows = card(slate, at, bankroll, *stakes(ledger, bankroll)[1:3])
     new = log(rows, ledger, at)
     if new:
         paper.write_ledger(ledger + new)
@@ -187,8 +248,8 @@ def show(bankroll):
     slate = paper.read_slate()
     if any(fair_price(r) and not r.get("f_h") for r in slate):
         add_forecast([r for r in slate if not r.get("f_h")])        # saved before the nightly job made forecasts
-    at = paper.now()
-    print(text(card(slate, at), bankroll, paper.read_ledger(), at))
+    at, ledger = paper.now(), paper.read_ledger()
+    print(text(card(slate, at, bankroll, *stakes(ledger, bankroll)[1:3]), bankroll, ledger, at))
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

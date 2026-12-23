@@ -68,7 +68,7 @@ def test_grades_and_lowest_price():
 def test_untested_leagues_need_the_wider_margin_and_get_the_small_stake():
     assert picks.choose(row(league="THA", odds_h="1.55"))[0] == "LEAN"
     grade, o, r, share = picks.card([row(league="THA", odds_h="1.60")], paper.now())[0]
-    assert (grade, o["low"], share) == ("BET", 1.57, picks.SMALL_STAKE)
+    assert (grade, o["low"], share) == ("BET", 1.57, picks.LEVELS[0][2])
     assert "don't cover this competition" in picks._checks(r, o)
 
 
@@ -89,7 +89,7 @@ def test_goals_only_when_no_other_type_fits():
 def test_at_most_four_stakes_a_day():
     day = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT10:00:00+00:00")
     rows = picks.card([row(home=f"T{i}", kickoff_utc=day) for i in range(6)], paper.now())
-    assert [x[3] for x in rows] == [picks.STAKE] * 4 + [0, 0]
+    assert [x[3] for x in rows] == [picks.LEVELS[0][1]] * 4 + [0, 0]
 
 
 def test_nightly_logs_once_writes_the_page_and_settles(tmp_path, monkeypatch, capsys):
@@ -102,9 +102,39 @@ def test_nightly_logs_once_writes_the_page_and_settles(tmp_path, monkeypatch, ca
     ledger = paper.read_ledger()
     assert [(r["track"], r["home"]) for r in ledger] == [("pick", "Arsenal"), ("lean", "Porto")]     # no paid scores for leans
     page = (tmp_path / "PICKS.md").read_text(encoding="utf-8")
-    assert "Arsenal to win" in page and "₹60" in page and "1 open" in page
+    assert "Arsenal to win" in page and "₹90" in page and "level 1 of 4" in page and "1 open" in page
     assert paper.read_slate()[0]["f_h"] and paper.read_slate()[0]["event_id"] == "id1"
     paper.settle_row(ledger[0], pd.Series({"hg": 2, "ag": 0, "ch": 1.5, "cd": 4.2, "ca": 7.0}))
     assert ledger[0]["status"] == "won" and ledger[0]["clv"]
     paper.today(type("A", (), {"bankroll": 3100, "kelly_frac": 0.25})())
     assert "UPCOMING CARD" not in capsys.readouterr().out.split("How the picks")[-1]      # not mixed into the old card
+
+
+def done(n, pnl=0.5, clv=0.01):
+    return [{"track": "pick", "status": "won", "pnl": pnl, "clv": clv} for _ in range(n)]
+
+
+def test_stakes_go_up_only_with_profit_and_closing_price():
+    level = lambda ledger, bankroll=3100: picks.stakes(ledger, bankroll)[:3]
+    assert level([]) == level(done(49)) == (1, 0.03, 0.015)
+    assert level(done(50)) == (2, 0.04, 0.02) and level(done(100))[0] == 3 and level(done(200)) == (4, 0.07, 0.035)
+    assert level(done(200, pnl=-0.1))[0] == level(done(200, clv=-0.01))[0] == level(done(200, clv=""))[0] == 1
+    assert level(done(200), 1700) == (0, *picks.SAFE)
+
+
+def test_daily_cap_and_floor():
+    day = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT10:00:00+00:00")
+    slate = [row(home=f"T{i}", kickoff_utc=day) for i in range(4)]
+    shares = lambda bankroll, main: [x[3] for x in picks.card(slate, paper.now(), bankroll, main, main / 2)]
+    assert shares(3100, 0.07) == pytest.approx([0.07, 0.05, 0, 0])
+    assert sum(shares(1220, 0.02)) * 1220 <= 20 + 1e-6
+    assert shares(1200, 0.02) == shares(900, 0.02) == [0] * 4
+
+
+def test_half_time_prices_only_for_clear_favourites():
+    team, h = picks.half_time(row(odds_h="1.50"))
+    assert team == "Arsenal" and picks.tier(row(odds_h="1.50")) == "A"
+    assert h["level"]["safe"] < h["level"]["win"] < h["behind"]["win"] and 1.8 < h["level"]["win"] < 1.9
+    assert picks.half_time(row(p_h="0.15", p_a="0.65", odds_h="6.0", odds_a="1.50"))[0] == "Leeds"
+    assert picks.half_time(row(odds_h="2.00", odds_a="3.5")) is None
+    assert picks.half_time(row(odds_d="")) is None
