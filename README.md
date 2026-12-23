@@ -36,7 +36,7 @@ Cups and extra leagues use the price with general corrections only, and were not
 **Two prices that disagree:** no bet and no ticket leg when Dafabet and Pinnacle, margins removed, are more than 8 points
 apart. That happened for 2 in 10,000 past prices, so one of them is probably out of date, often after team news.
 
-Cells 2 and 3 (`shortlist.py`, `paper.py today`) take their grade, lowest price and stake from `picks.py`, so all three agree. LIKELY there means a possible ticket leg.
+Cells 2 and 3 (`shortlist.py`, `paper.py today`) take their grade, lowest price and stake from `picks.py`, so all three agree. LIKELY there means a possible ticket leg, LIVE a favourite under 1.17.
 The older card with quarter-Kelly stakes is gone; the `line` and `model` rows stay in the paper record.
 
 ## Match sheet
@@ -82,8 +82,8 @@ two can be compared by win rate and profit, skipped bets included. No past live 
 
 ## Tickets
 First on the page: the likeliest bets (60%+) for each group of kickoffs in India time, early (before 19:00), mid (19:00 to 22:30) and late,
-as a double, a single and a treble, to place at the price shown. Three legs at most, one bet per match, likeliest bet type at 1.20 or
-higher; a strong team's win may be a leg from 1.10; goals only if nothing else fits. The page names a price each leg may still drop to
+as a double, a single and a treble, to place at the price shown. Three legs at most, one bet per match, likeliest bet type at 1.17 or
+higher (Surya's limit); goals only if nothing else fits. The page names a price each leg may still drop to
 (94% of a break-even price). Legs are logged as `likely`, apart from `pick` and `lean`, and the paper doubles and trebles are built from
 them. Leagues without a free score feed are shown but not logged, so paper tickets can differ from the page there.
 
@@ -92,12 +92,15 @@ Double Chance and Draw No Bet prices worked out from them; no BTTS or goals), pr
 
 | Lowest price allowed | Single | Double | Treble |
 |---|---|---|---|
-| Any | -2.3 ±1.7 (80%) | -4.2 ±2.7 (64%) | -9.3 ±3.7 (48%) |
-| 94% | -2.5 ±1.8 (80%) | -4.3 ±2.8 (63%) | -8.5 ±3.9 (48%) |
-| **96%** | -2.6 ±2.0 (78%) | -2.6 ±3.4 (61%) | -6.8 ±5.1 (44%) |
-| 97% | -2.7 ±2.3 (76%) | +0.5 ±4.3 (60%) | +1.1 ±7.2 (46%) |
+| Any | -2.3 ±1.7 (81%) | -4.8 ±2.7 (64%) | -10.8 ±3.6 (49%) |
+| 94% | -2.0 ±1.7 (80%) | -5.4 ±2.8 (63%) | -8.5 ±3.8 (49%) |
+| **96%** | -2.5 ±2.0 (78%) | -3.1 ±3.4 (60%) | -7.1 ±5.2 (44%) |
+| 97% | -2.8 ±2.4 (75%) | +2.1 ±4.5 (60%) | 0.0 ±7.6 (44%) |
 
 A match where the two bookmakers disagree on any bet gives no leg. A returned stake counts as won here. 97% leaves a third fewer doubles, and the gap to 96% is within luck. No stake printed is above ₹300.
+
+**Keep for live:** a favourite under 1.17 gives no leg. It goes on a separate list with the lowest live prices for a win at 0-0 (minute 30 and
+half-time) and for win or draw and a win at 0-1 (minute 30), each 3% above break-even by `live_model.py` and never under 1.17. Profit is not tested.
 
 ## Leagues
 - Core (modelled): E0 D1 SP1 I1 F1 E1 D2 N1 P1 T1
