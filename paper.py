@@ -43,6 +43,7 @@ MAX_GAP = 0.12          # model and market further apart than this: flag, do not
 MIN_ODDS = 1.45         # skip heavy chalk with razor-thin breakeven margins
 MAX_ODDS = 4.50         # cap longshot noise (9.00-19.00 underdogs distort EV & daily cap)
 MODEL_BLEND_W = 0.40    # max weight on raw model prob before computing model-track EV
+BOOK_GAP = 0.08         # Dafabet and Pinnacle further apart: 2 in 10,000 past prices, so one may be out of date
 MIN_MODEL_W = 0.01      # below this the "model" track is only the market again, so it is not logged
 DAILY_CAP_UNITS = 10    # per bet type; flat 1 unit per signal
 SETTLE_WAIT_HOURS = 2   # wait 2h after kickoff before querying live score APIs
@@ -553,6 +554,25 @@ def bet_name(r):
     return {"H": f"{home} to win", "D": "Draw", "A": f"{away} to win", "1X": f"{home} or draw", "X2": f"{away} or draw",
             "12": f"{home} or {away}", "Y": "BTTS Yes", "N": "BTTS No"}[sel]
 
+def gap(r, o):
+    """How far Dafabet's own chance for this bet is from the fair one, margins removed. 0 when Dafabet lacks a side."""
+    book, kind, sel = json.loads(r.get("more") or "{}").get("book", {}), o["bet"], o["selection"]
+    if kind in ("Win", "Double Chance"):
+        prices, keys = [float(r.get(k) or 0) for k in ("odds_h", "odds_d", "odds_a")], ("H", "D", "A")
+        wanted, sharp = {"1X": "HD", "12": "HA", "X2": "DA"}.get(sel, sel), dict(zip(keys, [float(r["p_h"]), float(r["p_d"]), float(r["p_a"])]))
+        sharp = sum(sharp.get(k, 0) for k in wanted)
+    else:
+        line = f"{goal_line(o['market']):g}" if kind == "Goals" else ""
+        prices = {"Draw No Bet": book.get("dnb"), "BTTS": book.get("btts"), "Goals": next(
+            (v for k, v in book.get("ou", {}).items() if float(k) == float(line)), None) if line else None}[kind]
+        if not prices and line == "2.5":
+            prices = [float(r.get(k) or 0) for k in ("odds_o25", "odds_u25")]
+        keys, wanted, sharp = {"Draw No Bet": "HA", "BTTS": "YN", "Goals": "OU"}[kind], sel, o["p"]
+    if not prices or min(prices) <= 1:
+        return 0.0
+    own = dict(zip(keys, devig(prices)))
+    return abs(sharp - sum(own[k] for k in wanted))
+
 def options(r):
     """One slate row -> [dict] for the five bet types: bet, market and selection (as in the ledger), name,
     fair chance p (refunds left out), price, refund (share of the stake expected back),
@@ -606,6 +626,8 @@ def options(r):
         market = "ou25" if x == "2.5" else f"ou{x}"
         add(market, "O", lines[x][0], over, refund)
         add(market, "U", lines[x][1], under, refund)
+    for o in out:
+        o["gap"] = float(gap(r, o)) if o["price"] else 0.0
     return out
 
 def _refund(line, goals):
@@ -630,6 +652,11 @@ def advice(r):
         return "SKIP", "no Pinnacle price saved, so the value can't be checked."
     news = " Check team news first: our model disagrees with the market." if "CHECK NEWS" in (r.get("flags") or "") else ""
     in_range = lambda x: MIN_ODDS <= x <= MAX_ODDS
+    odd = [o for o in tested if o["gap"] > BOOK_GAP and o["price"] >= o["low"]]
+    tested = [o for o in tested if o["gap"] <= BOOK_GAP]
+    if odd and not any(o["price"] >= o["low"] and in_range(o["price"]) for o in tested):
+        return "SKIP", (f"{odd[0]['name']} looks good at {odd[0]['price']:.2f}, but Dafabet and Pinnacle disagree by {100 * odd[0]['gap']:.0f} points. "
+                        "One price may be out of date, so check the news first.")
     value = [o for o in tested if in_range(o["price"]) and o["price"] >= o["low"]]
     tested = [o for o in tested if o["name"] != "Draw"]      # not one of the five: only a clear BET is worth a mention
     near = [o for o in tested if o["price"] and in_range(o["low"]) and o["low"] <= o["price"] * NEAR_PRICE]

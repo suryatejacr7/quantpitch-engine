@@ -3,6 +3,7 @@
   python picks.py nightly                     forecast the saved matches, log the picks on paper, write PICKS.md
   python picks.py show --bankroll 3100        print the picks again from the saved list (no odds requests)
 
+No bet counts when Dafabet and Pinnacle disagree by more than paper.BOOK_GAP: one of the two prices is probably old.
 BET   a win worth at least its price by the forecast (100%). Other bet types, and leagues outside the ten the
       forecast was tested on, must be worth 2% more than their price and get the small stake.
 LEAN  the same, up to 2% short of that. Such wins about broke even in seven seasons, so they get no stake.
@@ -77,12 +78,14 @@ def bets(r):
 def choose(r):
     """-> (grade, bet) with grade BET, LEAN or SKIP. For SKIP the bet is the one closest to its lowest price, or None."""
     every = bets(r)
-    priced = [o for o in every if o["price"] and MIN_PRICE <= o["price"] <= MAX_PRICE]
+    priced = [o for o in every if o["price"] and o["gap"] <= paper.BOOK_GAP and MIN_PRICE <= o["price"] <= MAX_PRICE]
     for grade, short in (("BET", 0), ("LEAN", SLACK)):
         fits = [o for o in priced if o["price"] >= o["low"] * (1 - short)]
         if fits:
             first = fits[0]["bet"]      # Surya's order: goals only when nothing else fits
             return grade, max((o for o in fits if o["bet"] == first), key=lambda o: o["price"] / o["low"])
+    if not priced and (odd := [o for o in every if o["gap"] > paper.BOOK_GAP and o["price"] >= o["low"]]):
+        return "SKIP", odd[0]
     near = priced or [o for o in every if not o["price"] and o["low"] >= MIN_PRICE]
     return "SKIP", max(near, key=lambda o: (o["price"] or 0) / o["low"], default=None)
 
@@ -171,7 +174,7 @@ def likely(slate, at):
     for r in slate:
         if paper.iso(r["kickoff_utc"]) <= at:
             continue
-        fits = [o for o in bets(r) if o["price"] >= MIN_PRICE and o["p"] >= LIKELY_CHANCE]
+        fits = [o for o in bets(r) if o["price"] >= MIN_PRICE and o["p"] >= LIKELY_CHANCE and o["gap"] <= paper.BOOK_GAP]
         fits = [o for o in fits if o["bet"] != "Goals"] or fits
         if fits:
             out.append((max(fits, key=lambda o: o["p"]), r))
@@ -256,7 +259,8 @@ def text(rows, bankroll, ledger, at, found=()):
     if by["SKIP"]:
         lines += [f"## Skip ({len(by['SKIP'])})", ""]
         for _, o, r, _ in by["SKIP"]:
-            why = (f"nearest is {o['name']} at {o['low']:.2f} or higher (" + (f"now {o['price']:.2f})" if o["price"] else "no price saved)")
+            why = (f"**check news:** {o['name']} looks good at {o['price']:.2f}, but Dafabet and Pinnacle disagree by {100 * o['gap']:.0f} points, "
+                   "so one price may be out of date" if o and o["gap"] > paper.BOOK_GAP else f"nearest is {o['name']} at {o['low']:.2f} or higher (" + (f"now {o['price']:.2f})" if o["price"] else "no price saved)")
                    if o else "no usable price")
             lines.append(f"- {title(r)}, {when(r)}: {why}")
         lines.append("")

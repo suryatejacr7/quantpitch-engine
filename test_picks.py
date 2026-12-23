@@ -145,11 +145,11 @@ def test_half_time_prices_only_for_clear_favourites():
 
 def test_likely_list_takes_the_best_chance_from_1_20_even_at_a_poor_price():
     at = paper.now()
-    dc = '{"book":{"dc":[1.21,1.2,2.4],"ou":{"3":[1.25,3.8]}},"fair":{"ou":{"3":[0.9,0.1]}}}'
+    dc = '{"book":{"dc":[1.21,1.2,2.4],"ou":{"3":[1.25,3.8]}},"fair":{"ou":{"3":[0.8,0.2]}}}'
     found = picks.likely([row(home="Win", odds_h="1.40"), row(home="Safe", more=dc), row(home="Short", odds_h="1.15"),
-                          row(home="Goals", odds_h="1.15", more='{"book":{"ou":{"3":[1.25,3.8]}},"fair":{"ou":{"3":[0.9,0.1]}}}'),
+                          row(home="Goals", odds_h="1.15", more='{"book":{"ou":{"3":[1.25,3.8]}},"fair":{"ou":{"3":[0.8,0.2]}}}'),
                           row(home="Past", kickoff_utc="2026-01-01T00:00:00+00:00")], at)
-    assert [(o["name"], picks.verdict(o)) for o, _ in found] == [("Over 3 goals", "good"), ("Safe or draw", "good"), ("Win to win", "poor")]
+    assert [(o["name"], picks.verdict(o)) for o, _ in found] == [("Safe or draw", "good"), ("Over 3 goals", "fair"), ("Win to win", "poor")]
     assert len(picks.likely([row(home=f"T{i}") for i in range(9)], at)) == picks.LIKELY
 
 
@@ -180,3 +180,17 @@ def test_results_show_win_rate_next_to_profit():
     assert "| Most likely to win | 3 | 1 | 50% | 80% | -25.0 | 1 |" in page
     assert "| 80%+ picks | 2 | 1 | 50% | 80% | -37.5 | 0 |" in page        # the same bet in both lists counts once
     assert picks._mark({"p": .8}) and not picks._mark({"p": .79})
+
+
+def test_no_bet_when_the_two_bookmakers_disagree_strongly():
+    goals = lambda over, under: row(odds_h="1.15", odds_d="7.5", odds_a="15", p_h="0.85", p_d="0.1", p_a="0.05", f_h="0.85", f_d="0.1", f_a="0.05",
+                                    more='{"book":{"ou":{"3.75":[%s,%s]}},"fair":{"ou":{"3.75":[0.6355,0.3645]}}}' % (over, under))
+    grade, o = picks.choose(goals(1.76, 2.07))
+    assert grade == "SKIP" and o["name"] == "Over 3.75 goals" and 0.09 < o["gap"] < 0.10
+    page = picks.text([(grade, o, goals(1.76, 2.07), 0)], 3100, [], paper.now())
+    assert "disagree by 9 points" in page
+    assert paper.advice(goals(1.76, 2.07))[0] == "SKIP" and "disagree by 9 points" in paper.advice(goals(1.76, 2.07))[1]
+    assert picks.choose(goals(1.70, 2.25))[0] == "BET"          # about 5 points apart
+    assert picks.likely([goals(1.76, 2.07)], paper.now()) == []
+    assert picks.choose(row(odds_h="2.10", odds_d="3.4", odds_a="3.5"))[0] == "SKIP"
+    assert picks.choose(row())[1]["gap"] < 0.05

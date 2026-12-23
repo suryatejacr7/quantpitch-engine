@@ -62,13 +62,14 @@ def test_btts_is_a_bet_only_against_a_pinnacle_price():
     estimate = {**r, "more": json.dumps(paper.parse_more(_event()))}
     assert paper.advice(estimate)[0] != "BET" and "our estimate" in paper.all_five(estimate)
     event = _event(btts_pin=(1.8, 2.05))
-    event["bookmakers"][1]["markets"][1]["outcomes"][0]["price"] = 2.1
+    for side, price in zip(event["bookmakers"][1]["markets"][1]["outcomes"], (2.0, 1.8)):
+        side["price"] = price
     priced = {**r, "more": json.dumps(paper.parse_more(event))}
     assert paper.advice(priced)[0] == "BET" and paper.advice(priced)[1].startswith("BTTS Yes.")
 
 
 def test_draw_is_only_mentioned_as_a_bet():
-    near = row(odds_h="1.5", odds_a="3.0", odds_d="4.0")       # draw is 2% short, Arsenal and Leeds far off
+    near = row(odds_h="1.75", odds_a="3.5", odds_d="4.0")       # draw is 2% short, Arsenal and Leeds far off
     assert "Draw" not in paper.advice(near)[1].replace("Draw No Bet", "")
     assert paper.advice({**near, "odds_d": "4.2"})[1].startswith("Draw.")
 
