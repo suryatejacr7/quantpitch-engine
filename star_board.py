@@ -21,7 +21,7 @@ from datetime import datetime
 
 import comeback
 import live_board
-from core import LIVE_LEAGUES
+from core import LIVE_LEAGUES, STARS_FAILED, STARS_UNTESTED
 
 NTFY_URL = os.environ.get("NTFY_URL", "https://ntfy.sh")
 SETTLED = live_board.APP / "board_alerts_settled.csv"
@@ -132,6 +132,10 @@ def review(match, text, records, held):
         check(p >= MIN_CHANCE, f"estimated chance {p:.0%}", f"estimated chance only {p:.0%}"),
         check(held, "still on after a second look", "just appeared, waiting for a second look"),
     ]
+    if match["lg"] in STARS_FAILED:
+        checks.append(check(False, "", "stars did badly in this league's test, so don't bet it"))
+    elif match["lg"] in STARS_UNTESTED:
+        cons.append("star rules could not be tested in this league")
     # Shown to help you judge. They did not improve results in the replay, so they do not decide.
     if n:
         check(won / n > avg, f"this signal won {won / n:.0%} of {n} past alerts", f"this signal won only {won / n:.0%} of {n}")

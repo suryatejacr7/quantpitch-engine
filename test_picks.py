@@ -12,7 +12,7 @@ SOON = (datetime.now(timezone.utc) + timedelta(hours=5)).isoformat()
 
 
 def row(**x):
-    return {"kickoff_utc": SOON, "league": "UCL", "home": "Arsenal", "away": "Leeds", "flags": "", "event_id": "id1",
+    return {"kickoff_utc": SOON, "league": "E0", "home": "Arsenal", "away": "Leeds", "flags": "", "event_id": "id1",
             "p_h": "0.65", "p_d": "0.2", "p_a": "0.15", "f_h": "0.65", "f_d": "0.2", "f_a": "0.15",
             "odds_h": "1.55", "odds_d": "4.0", "odds_a": "6.0", **x}
 
@@ -63,6 +63,13 @@ def test_grades_and_lowest_price():
     assert picks.choose(row(odds_h="1.50"))[0] == "SKIP"
     assert picks.choose(row(odds_h="2.60"))[0] == "SKIP"        # outside the tested prices, probably a mistake
     assert picks.choose(row(flags="no Pinnacle 1X2", f_h=""))  == ("SKIP", None)
+
+
+def test_untested_leagues_need_the_wider_margin_and_get_the_small_stake():
+    assert picks.choose(row(league="THA", odds_h="1.55"))[0] == "LEAN"
+    grade, o, r, share = picks.card([row(league="THA", odds_h="1.60")], paper.now())[0]
+    assert (grade, o["low"], share) == ("BET", 1.57, picks.SMALL_STAKE)
+    assert "don't cover this competition" in picks._checks(r, o)
 
 
 def test_goals_only_when_no_other_type_fits():

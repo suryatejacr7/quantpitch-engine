@@ -30,7 +30,8 @@ as past Dafabet prices are not available), wins at 1.20 to 2.20:
 The BET profit could be luck. Taking the best price among all bookmakers did better on far more bets:
 +2.7% (±1.8) over 14,573, before any stake limits. Draw No Bet, Double Chance, BTTS and goals picks have no such test, because old
 prices for them are missing or rarely passed the rule. They keep the older rule (2% over Pinnacle) and a small stake.
-Cups and extra leagues use the price with general corrections only.
+Cups and extra leagues use the price with general corrections only, and were not part of the test: they need the
+2% margin and always get the small stake.
 
 ## Leagues
 - Core (modelled): E0 D1 SP1 I1 F1 E1 D2 N1 P1 T1
@@ -128,6 +129,9 @@ Set `ODDS_API_KEY_2` to an OddsPapi key (oddspapi.io, free: 250 pre-match reques
 - takes Pinnacle and **Dafabet** prices from OddsPapi, so a `line` bet is one Dafabet itself offers;
 - covers every league, plus Indonesia (`IDN`), Brazil (`BRA`), and the cups `KSC` (Saudi King's Cup),
   `SSC` (Saudi Super Cup), `JEC` (Emperor Cup) and `TKC` (Turkish Cup);
+- covers leagues with afternoon and evening kickoffs in India: `THA`, `MYS`, `UAE`, `AUSW` (A-League Women), `IND` (ISL),
+  `IND2` (I-League), `ACL`, `ACL2` and `ASC` (AFC Champions League Elite and Two, Asian Cup). Iran and Vietnam were
+  left out because Pinnacle had no prices for them, so there is nothing to compare Dafabet with;
 - asks The Odds API only for leagues OddsPapi could not price.
 
 One run costs 1 request, plus 2 per 5 leagues playing. It stops by itself before the monthly limit.
