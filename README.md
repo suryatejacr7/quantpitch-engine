@@ -39,6 +39,21 @@ apart. That happened for 2 in 10,000 past prices, so one of them is probably out
 Cells 2 and 3 (`shortlist.py`, `paper.py today`) take their grade, lowest price and stake from `picks.py`, so all three agree. LIKELY there means a possible ticket leg, LIVE a favourite under 1.17.
 The older card with quarter-Kelly stakes is gone; the `line` and `model` rows stay in the paper record.
 
+## Football model and scoreboard (version 4)
+    python football.py chances "Al Nassr" "Al Hilal" --league KSA     # win, draw, loss from results and shots; --neutral for neutral ground
+    python football.py train                                          # test, then relearn; writes football.json and football_ratings.json
+    python scoreboard.py add --help                                   # write a call down before its result is known
+    python scoreboard.py report
+
+`football.py` never sees a price. It rates every team in the competitions ESPN covers from goals, shots on target and Elo. On 14,953 later matches it
+picked the right result 50.6% of the time, the bookmakers 52.4%. Where it was 10 points or more keener on a team than the bookmakers (3,032 cases) it said
+48%, the bookmakers 33%, and 33% won, so the page and the match sheet then warn to look for the reason. It can't see injuries, rotation or need.
+
+`scoreboard.py` keeps Surya's calls, Claude's and the model's on the same matches in `calls.csv` (quantpitch-ledger), with the reasons, the result and a
+review. The nightly job fills in the scores ESPN has.
+
+A favourite alert during a match also says whether Surya's comeback rule fits: one goal behind, but still likelier to win than the opponent.
+
 ## Match sheet
     python match_sheet.py "Olympiacos" "AEK Athens"          # facts by layer, no prices, about 5 seconds
     python match_sheet.py "Olympiacos" "AEK Athens" --price  # also opening price against the price now
@@ -90,8 +105,8 @@ Your own call is asked before the answer is shown. `live_checks.csv` on Drive ke
 two can be compared by win rate and profit, skipped bets included. No past live prices exist, so **profit is not tested**.
 
 ## Tickets
-First on the page: the likeliest bets (60%+) for each group of kickoffs in India time, early (before 19:00), mid (19:00 to 22:30) and late,
-as a double, a single and a treble, to place at the price shown. Three legs at most, one bet per match, likeliest bet type at 1.17 or
+After the football-first list: the likeliest bets (60%+) for each group of kickoffs in India time, early (before 19:00), mid (19:00 to 22:30) and late,
+to place at the price shown. The single is the main ticket. The likeliest double of the day is an extra, and its treble is for fun money. Three legs at most, one bet per match, likeliest bet type at 1.17 or
 higher (Surya's limit); goals only if nothing else fits. The page names a price each leg may still drop to
 (94% of a break-even price). Legs are logged as `likely`, apart from `pick` and `lean`, and the paper doubles and trebles are built from
 them. Leagues without a free score feed are shown but not logged, so paper tickets can differ from the page there.

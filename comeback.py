@@ -16,6 +16,10 @@ LAST_MINUTE = 70        # later than this a comeback is rare
 TARGET_EV = 0.03
 FAV_FACTOR, OPP_FACTOR = 1.07, 0.92     # a favourite scores more than its pre-match rate once behind
 KEY = "FAV_BEHIND"
+# Favourites of 62% or more, first time one goal behind, up to minute 70: 1,926 matches from July 2023 to December 2026,
+# 1,194 of them with the rule. The price during the match already knows this, so the lowest prices below still decide.
+RULE = "Your comeback rule fits: still likelier to win than the other team. Such teams won 53 in 100 and avoided defeat in 77.\n"
+NO_RULE = "Your comeback rule does not fit: no longer the likelier winner. Such teams won 26 in 100 and avoided defeat in 56.\n"
 _N = np.arange(11)
 
 def _poisson(rate):
@@ -31,13 +35,23 @@ def rates(win, lose, over=None):
         return out + [m[np.add.outer(_N, _N) > 2].sum() - over] if over else out
     return tuple(np.exp(least_squares(miss, [0.6, -0.1], max_nfev=50).x))
 
-def chances(fair, minute):
-    """fair = (favourite wins, opponent wins, over 2.5 or None) -> chances when one goal behind now."""
+def _table(fair, minute):
+    """Chances of the goals still to come (favourite down, opponent across) for a favourite that is one behind now."""
     left = 0.45 * (45 - minute) / 45 + 0.55 if minute <= 45 else max(0.01, 0.55 * (93 - minute) / 48)
     fav, opp = rates(*fair)
     fav, opp = fav * left * FAV_FACTOR, opp * left * OPP_FACTOR
     m = np.outer(_poisson(fav), _poisson(opp))
-    m /= m.sum()
+    return m / m.sum(), fav
+
+def still_favourite(fair, minute):
+    """Surya's comeback rule: one goal behind, but still likelier to win than the opponent."""
+    m, _ = _table(fair, minute)
+    lead = np.subtract.outer(_N, _N)
+    return float(m[lead >= 2].sum()) > float(m[lead <= 0].sum())
+
+def chances(fair, minute):
+    """fair = (favourite wins, opponent wins, over 2.5 or None) -> chances when one goal behind now."""
+    m, fav = _table(fair, minute)
     lead = np.subtract.outer(_N, _N)
     return {"win or draw": float(m[lead >= 1].sum()), "win": float(m[lead >= 2].sum()),
             "score again": 1 - math.exp(-fav)}
@@ -80,5 +94,6 @@ def alerts(rows, entries, find):
         out.append({"key": (m["id"], KEY), "match": m, "team": me["name"], "chances": c,
                     "signal": f"{KEY} -> {me['name']}: win or draw / win",
                     "text": f"{me['name']} was {entry['fair'][0]:.0%} to win before kickoff and is one behind.\n"
+                            + (RULE if still_favourite(tuple(entry["fair"]), m["min"]) else NO_RULE)
                             + "\n".join(f"{k}: only at {lowest(p):.2f} or higher (chance {p:.0%})" for k, p in c.items())})
     return out

@@ -115,6 +115,7 @@ SLATE_FIELDS = [
     "odds_h", "odds_d", "odds_a", "odds_o25", "odds_u25",
     "lean", "lean_p", "lean_odds", "flags", "model_h", "model_d", "model_a", "more",
     "event_id", "f_h", "f_d", "f_a",        # f_*: the forecast, filled in by picks.py
+    "own_h", "own_d", "own_a",              # own_*: the football model, which sees no prices
 ]
 
 def read_slate():

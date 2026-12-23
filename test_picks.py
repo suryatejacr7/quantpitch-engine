@@ -98,6 +98,11 @@ def test_nightly_logs_once_writes_the_page_and_settles(tmp_path, monkeypatch, ca
     monkeypatch.setattr(paper, "DATA_DIR", tmp_path)
     monkeypatch.setattr(paper, "LEDGER", tmp_path / "ledger.csv")
     monkeypatch.delenv("NTFY_TOPIC", raising=False)
+    monkeypatch.setattr(picks.forecast, "history", lambda: None)
+    class Football:                 # no downloads: it knows Arsenal and Leeds only
+        find = staticmethod(lambda name, code: name if name in ("Arsenal", "Leeds") else None)
+        chances = staticmethod(lambda home, away, code: [0.7, 0.2, 0.1])
+    monkeypatch.setattr(picks.football, "Model", Football)
     paper.write_slate([row(), row(home="Porto", away="Braga", odds_h="1.52", event_id="id2"),
                        row(league="TKC", home="A", away="B", odds_h="1.52", event_id="id3")])
     picks.nightly(3100), picks.nightly(3100)
@@ -174,14 +179,45 @@ def test_tickets_have_three_legs_at_most_and_one_block_for_each_group():
     assert [r["home"] for _, r in found] == ["Early", "T0", "T1", "T2"] and picks.LEGS == 3
     page = "\n".join(picks.tickets_text(found, lambda r: r["home"], 50))
     early, mid = page.split("### ")[1:]
-    assert early.startswith("Early games") and "the only likely bet here" in early and "Double" not in early
-    assert "pays 2.27, ₹50 returns about ₹113. Wins about 42 times in 100" in mid and "Treble" in mid
+    assert early.startswith("Early games") and "**Single, leg 1 (our pick):**" in early and "Double" not in early
+    assert "pays 2.27, ₹50 returns about ₹113. Wins about 42 times in 100" in mid
+    assert mid.index("Single, leg 1 (our pick)") < mid.index("Double, legs 1 + 2 (extra, the only one today)") < mid.index("Treble, all three (fun money only)")
     assert "T3" not in page and "none, the bankroll is at its floor" in "\n".join(picks.tickets_text(found, lambda r: "", 0))
     everything = picks.text(picks.card(slate, paper.now()), 3100, [], paper.now(), found)
     assert everything.index("## Tickets to place") < everything.index("## Bets where") and "Bet at" not in everything
     assert everything.count("**Also in a ticket above:**") == 1 and "### 1. T4 to win" in everything
     message = picks.phone(picks.card(slate, paper.now()), found)
-    assert "Early 26 Dec, single at 1.55" in message and "Mid 26 Dec, double at 2.27" in message
+    assert "single: Early to win 1.55" in message and "single: T0 to win 1.50" in message and "Extra double at 2.27" in message
+
+
+def test_one_double_a_day_from_the_likeliest_group():
+    legs = lambda clock, p: [({"p": x}, row(kickoff_utc=at_ist(clock))) for x in p]
+    found = legs("15:00", [0.7, 0.6]) + legs("20:00", [0.8, 0.7]) + legs("23:30", [0.9])
+    day = picks.group(found[0][1])[0]
+    assert picks.best_doubles(found) == {day: 1} and picks.best_doubles(found[4:]) == {}
+
+
+def test_football_first_shows_no_price_and_warns_on_a_big_gap():
+    slate = [row(own_h="0.70", own_d="0.2", own_a="0.10"), row(home="Hull", away="Stoke", own_h="0.30", own_d="0.2", own_a="0.50"),
+             row(home="Even", own_h="0.36", own_d="0.3", own_a="0.34"), row(home="Unknown")]
+    page = "\n".join(picks.football_text(slate, paper.now(), lambda r: r["home"], lambda r: "tonight"))
+    assert page.index("| **Arsenal** | Arsenal | tonight | 70% | Strong |") < page.index("| **Stoke** | Hull | tonight | 50% | Risky |")
+    assert "Warning, Stoke" in page and "Warning, Arsenal" not in page and "Even" not in page and "Unknown" not in page and "1.55" not in page
+    assert picks.own_chance(slate[0], {"bet": "Draw No Bet", "selection": "H"}) == pytest.approx(0.875)
+    assert picks.own_chance(slate[0], {"bet": "Double Chance", "selection": "X2"}) == pytest.approx(0.3)
+    assert picks.own_chance(slate[0], {"bet": "BTTS", "selection": "Y"}) is None
+
+
+def test_a_broken_football_model_does_not_stop_the_picks(monkeypatch, tmp_path):
+    monkeypatch.setattr(paper, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(paper, "LEDGER", tmp_path / "ledger.csv")
+    monkeypatch.setattr(picks.forecast, "history", lambda: None)
+    def broken():
+        raise OSError("no connection")
+    monkeypatch.setattr(picks.football, "Model", broken)
+    paper.write_slate([row()])
+    picks.nightly(3100)
+    assert "## Tickets to place" in (tmp_path / "PICKS.md").read_text(encoding="utf-8")
 
 
 def test_favourites_under_1_17_wait_on_the_live_list():

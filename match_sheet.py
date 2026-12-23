@@ -18,7 +18,9 @@ from statistics import mean
 
 import requests
 
+import football
 from core import LIVE_LEAGUES
+from live_train import before_kickoff, odds_rows
 from paper import ESPN_URL, IST, iso, norm, now
 
 RECENT = 6              # matches read in detail
@@ -292,6 +294,21 @@ def meetings(games, names):
     return out
 
 
+def football_lines(names, ids, game, summary):
+    """The football model's chances, and a warning without prices when the bookmakers see the match very differently."""
+    code = next((c for c, slug in LIVE_LEAGUES.items() if game and slug == game["slug"]), "")
+    p = football.Model().chances(*ids, code, bool(game and game["neutral"]))
+    if not p:
+        return [f"**Football model:** {MISSING}, too few matches to rate these teams"]
+    out = [f"**Football model (results and shots only):** {names[0]} {p[0]:.0%}, draw {p[1]:.0%}, {names[1]} {p[2]:.0%}. It can't see injuries, rotation or need"]
+    fair = before_kickoff(odds_rows(summary or {}))
+    if not fair:
+        return out + [f"**Check against the bookmakers:** {MISSING}"]
+    side = football.warning(p, fair)
+    return out + [f"**WARNING:** the bookmakers rate {names[0 if side == 0 else 1]} much lower than the model does. Find out why (injuries, resting players, "
+                  "need) before backing them" if side is not None else "**Check against the bookmakers:** no big disagreement"]
+
+
 # ---------------------------------------------------------------- the sheets
 def print_live(summary, names, ids):
     comp = summary["header"]["competitions"][0]
@@ -359,6 +376,7 @@ def main():
           if game else f"Match itself: {MISSING} on ESPN, so line-ups and kickoff by hand. Team facts below are up to now, so check rest days yourself.")
     print(f"Read {now().astimezone(IST):%d %b %H:%M} IST from ESPN. Scores of cup ties include extra time. "
           "Cups ESPN lacks (Greek, Turkish and Emperor Cup, Saudi Super Cup) are missing from form, rest and meetings.\n")
+    print("- " + "\n- ".join(football_lines(names, ids, game, summary)) + "\n")
     for team, i, (past, coming) in zip(names, ids, plans):
         past = [g for g in past if g["at"] < at]
         league = Counter(g["slug"] for g in past if g["slug"] in {LIVE_LEAGUES[c] for c in LIVE_LEAGUES}).most_common(1)
