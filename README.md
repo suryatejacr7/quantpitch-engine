@@ -74,8 +74,16 @@ matches (July 2023 to June 2025), tested on 20,319 later ones in 48 leagues and 
 of bet landed within 2 points of the chance given. Single leagues can be further off (up to 7 points for both teams to score).
 Shots add very little once the score is known: twice the usual shots means about 12% more goals to come. A man more means about 49% more.
 
-A match ESPN does not cover can be typed in: minute, score and red cards. Matches on the nightly price list fill in their own
-prices from before kickoff; any other match needs its three win/draw/win prices (goals are then estimated from them). Such leagues need the 10%, and you type the final score.
+The page has two kinds of match. With live scores (ESPN), everything fills in and a live board star is marked and preselects its bet.
+Without (Thailand, Indonesia, Malaysia, Emirates, Turkish Cup, lower Saudi divisions), started and coming matches are taken from the
+nightly price list, or added on the page ahead of time with kickoff and three prices. A clock runs from the kickoff and goals and red
+cards are one tap; they are kept in `live_typed.json` on Drive. The page downloads the price list itself when its copy is missing or
+over 30 minutes old. You type the final score. Leagues outside the test need the 10%.
+
+How accurate without live scores: learning on three quarters of the leagues and testing on the rest, with win prices only and a clock
+3 minutes wrong, chances of a win, Double Chance and both teams scoring stayed within 2 points per band. A single league was off by up
+to 10 points at worst. The clock itself, from 412 matches: real kickoff 1 minute after the listed one (up to 5), second half after
+65 minutes (62 to 72).
 
 Your own call is asked before the answer is shown. `live_checks.csv` on Drive keeps both, and the price you typed, so the
 two can be compared by win rate and profit, skipped bets included. No past live prices exist, so **profit is not tested**.
