@@ -28,7 +28,7 @@ def test_missing_bookmaker_price_names_the_side_and_price_to_look_for():
     r = row(home="Madura United", away="Persita Tangerang", p_h="0.3185", p_d="0.2634",
             p_a="0.4181", odds_h="", odds_d="", odds_a="", p_o25="0.5399")
     verdict, text = paper.advice(r)
-    assert verdict == "WAIT FOR PRICE" and "Over 2.5 goals at 1.89 or higher (no bookmaker price saved" in text
+    assert verdict == "WAIT FOR PRICE" and "Persita Tangerang to win at 2.44 or higher (no bookmaker price saved" in text
     five = paper.all_five(r)
     assert "Persita Tangerang to win 2.44 (no price saved)" in five and "Madura" not in five
     assert "Persita Tangerang Draw No Bet" in five and "Persita Tangerang or draw" in five and "our estimate" in five
