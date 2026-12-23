@@ -43,6 +43,21 @@ The tiers (S, A, B by favourite price and opponent ratio) were tested on 37,000 
 tier loses 1.6% to 3.3% at one bookmaker's prices, so a tier alone is not a reason to bet. The half-time table gives lowest live
 prices for tier S, A and B favourites; no live prices are on file, so its profit is unknown.
 
+## Most likely to win
+A separate list: up to five bets with the best chance (60%+) at 1.20 or higher, whatever the price is worth, plus the best same-day double.
+Prices are marked good, fair (worth 96% of a break-even price or more) or poor. Logged as `likely`, apart from `pick` and `lean`;
+leagues without a free score feed are shown but not logged. Past seasons (2019-26, Bet365 win prices; Double Chance and Draw No Bet
+prices worked out from them):
+
+| | Bets | Won | Profit |
+|---|---|---|---|
+| Top five a day, any price | 7,211 | 72% | -3.3% (±1.2) |
+| Top five a day, good or fair price | 4,709 | 74% | -2.0% (±1.6) |
+| Doubles of the top two, good or fair | 1,119 | 57% | -3.8% (±4.7) |
+| Trebles of the top three, good or fair | 886 | 42% | -5.2% (±7.0) |
+
+No stake printed is above ₹300.
+
 ## Leagues
 - Core (modelled): E0 D1 SP1 I1 F1 E1 D2 N1 P1 T1
 - Extra (no model; radar and Pinnacle price check): UCL UEL SC0 B1 JPN AUS KSA EFL CDR CIT
