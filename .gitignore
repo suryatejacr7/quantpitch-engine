@@ -8,3 +8,4 @@ live_alerts_settled.csv
 .env
 board_alerts.csv
 board_alerts_settled.csv
+live_checks.csv

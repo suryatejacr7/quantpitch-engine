@@ -43,6 +43,24 @@ The tiers (S, A, B by favourite price and opponent ratio) were tested on 37,000 
 tier loses 1.6% to 3.3% at one bookmaker's prices, so a tier alone is not a reason to bet. The half-time table gives lowest live
 prices for tier S, A and B favourites; no live prices are on file, so its profit is unknown.
 
+## Quick live check
+    python live_check.py serve               # the page behind the "Quick live check" cell
+    python live_check.py ask Olympiacos btts 1.85 --me bet
+    python live_check.py record              # settle, then compare your calls with the system's
+    python live_train.py collect 202307 202612 && python live_train.py fit      # relearn (free ESPN data)
+
+Type a live price and get **BET**, **FAIR** or **SKIP** with the chance, the lowest price and one reason. BET pays at least 5% more
+than fair (10% in leagues the test did not cover), FAIR is about the right price, SKIP pays too little, or so much that the feed is
+probably missing news. It gives no answer before minute 5, after minute 85, at a lead of four or more, or two red cards apart.
+
+`live_model.py` starts from the price before kickoff and moves it by the minute, score, red cards and shots. Learned on 26,996
+matches (July 2023 to June 2025), tested on 20,319 later ones in 48 leagues and cups: in every 10-point band from 10% to 90%, each kind
+of bet landed within 2 points of the chance given. Single leagues can be further off (up to 7 points for both teams to score).
+Shots add very little once the score is known: twice the usual shots means about 12% more goals to come. A man more means about 49% more.
+
+Your own call is asked before the answer is shown. `live_checks.csv` on Drive keeps both, and the price you typed, so the
+two can be compared by win rate and profit, skipped bets included. No past live prices exist, so **profit is not tested**.
+
 ## Most likely to win
 A separate list: up to five bets with the best chance (60%+) at 1.20 or higher, whatever the price is worth, plus the best same-day double.
 Prices are marked good, fair (worth 96% of a break-even price or more) or poor. Logged as `likely`, apart from `pick` and `lean`;
