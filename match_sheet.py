@@ -23,6 +23,7 @@ from paper import ESPN_URL, IST, iso, norm, now
 
 RECENT = 6              # matches read in detail
 REGULAR = 4             # starts in those that make a player a regular
+SEASONS = 5             # how far back meetings go
 AHEAD = timedelta(days=10)     # a meeting later than this is another match
 WOMEN = {"WSL", "AUSW"}      # same club names as the men's teams
 MISSING = "NOT FOUND"
@@ -93,6 +94,16 @@ def schedule(team_id):
             sorted((g for g in games if not g["done"]), key=lambda g: g["at"]))
 
 
+def old_meetings(team_id, opp_id, past):
+    """Finished matches between the two from this team's side, newest first, over the last SEASONS seasons."""
+    years = [{"season": now().year - n} for n in range(SEASONS + 1)]
+    seasons = many(lambda p: get(f"all/teams/{team_id}/schedule", **p)["events"], years)
+    games = {g["id"]: g for e in (e for s in seasons for e in s or []) if (g := parse_game(e, team_id))}
+    games.update({g["id"]: g for g in past})
+    return sorted((g for g in games.values() if g["opp_id"] == opp_id and g["done"] and g["gf"] is not None and "friendly" not in g["slug"]),
+                  key=lambda g: g["at"], reverse=True)
+
+
 def stats_of(summary, team_id):
     """({name: number} for the team, the same for its opponent); empty when ESPN has none."""
     mine, other = {}, {}
@@ -150,6 +161,25 @@ def goal_habits(games):
     count = lambda f: sum(map(f, games))
     return (f"last {n}: both scored {count(lambda g: g['gf'] > 0 < g['ga'])}, over 2.5 {count(lambda g: g['gf'] + g['ga'] > 2)}, "
             f"clean sheets {count(lambda g: g['ga'] == 0)}, failed to score {count(lambda g: g['gf'] == 0)}")
+
+
+def scorelines(games, n=6):
+    """The last n scores as a list with how often both scored, for one kind of match (home, away, meetings)."""
+    games = games[:n]
+    if not games:
+        return MISSING
+    scores = ", ".join(f"{g['gf']}-{g['ga']}" for g in games)
+    return (f"{scores}; both scored {sum(g['gf'] > 0 < g['ga'] for g in games)} of {len(games)}, "
+            f"over 2.5 {sum(g['gf'] + g['ga'] > 2 for g in games)}")
+
+
+def over_season(games):
+    """League goals in the first and second half of the season so far. games: newest first."""
+    if len(games) < 6:
+        return f"{MISSING}, under six league games"
+    early, late = games[len(games) // 2:], games[:len(games) // 2]
+    say = lambda x: f"{sum(g['gf'] for g in x)} scored and {sum(g['ga'] for g in x)} conceded in {len(x)}"
+    return f"first {say(early)}; latest {say(late)}"
 
 
 def average(pairs, name):
@@ -213,7 +243,8 @@ def key_players(xi, bench, usual, top, seen):
     lines.append("starting: " + ", ".join(xi.values()))
     out = [f"{name} ({n} of last {seen} starts, {where(p)})" for p, (name, n) in usual.items() if p not in xi]
     lines += [f"regulars missing: {', '.join(out) or 'none'}"] if usual else []
-    lines.append(f"top scorers or creators not starting: {', '.join(f'{t}, {where(p)}' for p, t in main.items() if p not in xi) or 'none'}")
+    out = [f"{t}, {where(p)}" for p, t in main.items() if p not in xi]
+    lines.append(f"top scorers or creators not starting: {', '.join(out) or ('none' if main else MISSING)}")
     return lines
 
 
@@ -249,20 +280,16 @@ def table_line(summary, team_id):
     return MISSING
 
 
-def meetings(summary, past, opp_id, names):
-    """Recent meetings: ESPN's list for the match, else this season's from the home side's schedule."""
-    out, since = [], f"{now() - timedelta(days=3 * 365):%Y-%m-%d}"     # older squads say nothing about this match
-    for s in (summary or {}).get("seasonseries") or []:
-        for e in s.get("events", []):
-            if e.get("status") == "post":
-                side = {c["homeAway"]: c for c in e["competitors"]}
-                out.append((e["date"][:10], f"{side['home']['team']['displayName']} {side['home'].get('score')}-{side['away'].get('score')} "
-                                             f"{side['away']['team']['displayName']}"))
-    if not out:
-        for g in past:
-            if g["opp_id"] == opp_id:
-                out.append((f"{g['at']:%Y-%m-%d}", f"{names[0]} {g['gf']}-{g['ga']} {names[1]}" if g["home"] else f"{names[1]} {g['ga']}-{g['gf']} {names[0]}"))
-    return "; ".join(f"{d}: {t}" for d, t in sorted(set(out), reverse=True) if d >= since) or MISSING
+def meetings(games, names):
+    """Lines on past meetings from the home side's view: everywhere, then at this ground."""
+    if not games:
+        return [f"**Meetings, last {SEASONS} seasons:** {MISSING}"]
+    out = []
+    for title, rows in ((f"Meetings, last {SEASONS} seasons", games[:10]), (f"Of those, at {names[0]}", [g for g in games if g["home"] and not g["neutral"]][:6])):
+        w, l = sum(g["gf"] > g["ga"] for g in rows), sum(g["gf"] < g["ga"] for g in rows)
+        out.append(f"**{title} ({names[0]} goals first):** " + (f"{w} {names[0]} wins, {len(rows) - w - l} draws, {l} {names[1]} wins. "
+                   f"{scorelines(rows, len(rows))}. Newest {rows[0]['at']:%d %b %Y}, oldest {rows[-1]['at']:%d %b %Y}" if rows else MISSING))
+    return out
 
 
 # ---------------------------------------------------------------- the sheets
@@ -331,26 +358,28 @@ def main():
     print(f"{at.astimezone(IST):%a %d %b %H:%M} IST, {game['slug']}, {game['venue']}, {game['city']}" + (" (neutral ground)" if game["neutral"] else "")
           if game else f"Match itself: {MISSING} on ESPN, so line-ups and kickoff by hand. Team facts below are up to now, so check rest days yourself.")
     print(f"Read {now().astimezone(IST):%d %b %H:%M} IST from ESPN. Scores of cup ties include extra time. "
-          "Cups ESPN lacks (Turkish Cup, Saudi Super Cup, Emperor Cup) are missing from form, rest and meetings.\n")
+          "Cups ESPN lacks (Greek, Turkish and Emperor Cup, Saudi Super Cup) are missing from form, rest and meetings.\n")
     for team, i, (past, coming) in zip(names, ids, plans):
         past = [g for g in past if g["at"] < at]
         league = Counter(g["slug"] for g in past if g["slug"] in {LIVE_LEAGUES[c] for c in LIVE_LEAGUES}).most_common(1)
         slug = league[0][0] if league else ""
         own = [g for g in past if g["slug"] == slug]
-        own = [g for g in own if g["season"] == own[0]["season"]]
+        own = [g for g in own if g["season"] == own[0]["season"]]      # newest first
         recent = past[:RECENT]
         details = many(lambda g: get(f"{g['slug']}/summary", event=g["id"]), recent)
         pairs = [x for x in (stats_of(d, i) for d in details) if x[0]]
         lineups = [x for x in (starters(d, i)[0] for d in details) if x]
-        if game and game["slug"] == slug:
+        if game and game["slug"] == slug and leaders(summary, i).get("goals"):
             base = summary
-        else:                       # the club's next league match has the table and the season's top scorers
-            base = many(lambda g: get(f"{g['slug']}/summary", event=g["id"]), [g for g in coming if g["slug"] == slug][:1])
+        else:                       # the club's next league match has the table and the season's top scorers (gone once a match starts)
+            base = many(lambda g: get(f"{g['slug']}/summary", event=g["id"]), [g for g in coming if g["slug"] == slug and g["at"] > at][:1])
             base = base[0] if base else None
         print(f"## {team}")
         print(f"- **Table** ({slug or 'league ' + MISSING}): {table_line(base, i)}")
-        print(f"- **At home:** {record([g for g in own if g['home'] and not g['neutral']])}")
-        print(f"- **Away:** {record([g for g in own if not g['home'] and not g['neutral']])}")
+        for where, there in (("At home", True), ("Away", False)):
+            rows = [g for g in own if g["home"] == there and not g["neutral"]]
+            print(f"- **{where}, league:** {record(rows)}. Newest first: {scorelines(rows)}")
+        print(f"- **Goals over the season, league:** {over_season(own)}")
         print(f"- **Form, all competitions:** {form(recent)}")
         print(f"- **Goal habits:** {goal_habits(past[:10])}")
         print(f"- **Chances:** {chances(pairs)}")
@@ -359,7 +388,7 @@ def main():
         xi, bench, shape = starters(summary, i)
         players = key_players(xi, bench, regulars(lineups), leaders(base, i), len(lineups))
         print(f"- **Key players{f' ({shape})' if shape else ''}:** " + "\n  - ".join(players) + "\n")
-    print(f"## Both\n- **Recent meetings:** {meetings(summary, plans[0][0], a, names)}")
+    print("## Both\n- " + "\n- ".join(meetings(old_meetings(h, a, [g for g in plans[0][0] if g["at"] < at]), names)))
     if args.price:
         print(f"- **Price movement:** {price_move(summary, names)}")
     print("\n## Look up by hand (write NOT FOUND if it can't be found)")

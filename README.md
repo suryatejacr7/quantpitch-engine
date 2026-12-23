@@ -44,7 +44,8 @@ The older card with quarter-Kelly stakes is gone; the `line` and `model` rows st
     python match_sheet.py "Olympiacos" "AEK Athens" --price  # also opening price against the price now
     python match_sheet.py "Olympiacos" "AEK Athens" --live   # score, shots, cards and latest events
 
-Free ESPN data, no key: table, home and away records, form, goal habits, shots, style, rest, meetings, and the usual starters checked
+Free ESPN data, no key: table, home and away records with scorelines, goals over the season, form, goal habits, shots, style, rest,
+five seasons of meetings (also at this ground), and the usual starters checked
 against the line-up once it is out. It prints NOT FOUND for gaps and lists what must be looked up by hand (team news, coach, xG, referee,
 weather). It gives no advice. The steps around it are in `Football/RESEARCH.md` in MD_Setup. Not covered: teams whose league ESPN lacks
 (Thailand, Malaysia, UAE, lower Turkish and Saudi divisions).
