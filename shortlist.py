@@ -46,33 +46,26 @@ def parse_header_teams(header: str):
     sides = re.split(r"\s+vs?\.?\s+", matchup, maxsplit=1, flags=re.I)
     return (lg, sides[0].strip(), sides[1].strip()) if len(sides) == 2 else (lg, "", "")
 
-def parse_today_board(today_out: str):
-    """Parse FULL MATCH BOARD rows (captures [mkt-only] cups, KSA, AUS, etc.)."""
-    rows = []
-    pat = re.compile(
-        r"^(\d{1,2}\s+[A-Za-z]{3}\s+\d{2}:\d{2})\s+"        # KO (IST)
-        r"([A-Z0-9]{2,6})\s+"                               # League
-        r"(.+?)\s+v\s+(.+?)\s+"                             # Home v Away
-        r"(?:\d+(?:\.\d+)?-\d+(?:\.\d+)?|[—–-])\s+"         # xG (or —)
-        r"\d{1,3}/\d{1,3}/\d{1,3}\s+"                       # H/D/A % (skip)
-        r"(?:\d{1,3}%|[—–-])\s+"                            # O2.5
-        r"(?:\d{1,3}%|[—–-])\s+"                            # BTTS
-        r"(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)"  # MKT H/D/A
-        r"(?:\s|$)"
-    )
-    for line in today_out.splitlines():
-        m = pat.match(line.strip())
-        if not m:
+def saved_fixtures(hours):
+    """Matches in the saved slate (PAPERBOOK_DIR, or this folder) kicking off within `hours`. No credits."""
+    import paper
+    rows, start = [], paper.now()
+    for r in paper.read_slate():
+        ko = paper.iso(r["kickoff_utc"])
+        if not start < ko <= start + timedelta(hours=hours):
             continue
-        ko, lg, home, away, h, d, a = m.groups()
-        rows.append({
-            "lg": lg.strip(), "home": home.strip(), "away": away.strip(),
-            "h": float(h), "d": float(d), "a": float(a),
-            "header": f"{lg.strip()} | {ko.strip()} IST | {home.strip()} v {away.strip()}",
-            "extra": f"MKT H {h} | D {d} | A {a}",
-        })
+        quoted = all(r[k] for k in ("odds_h", "odds_d", "odds_a"))
+        if not quoted and not all(r[k] and float(r[k]) > 0 for k in ("p_h", "p_d", "p_a")):
+            continue
+        h, d, a = ([float(r[k]) for k in ("odds_h", "odds_d", "odds_a")] if quoted else
+                   [round(1 / float(r[k]), 2) for k in ("p_h", "p_d", "p_a")])
+        extra = f"{'MKT' if quoted else 'NO BOOK PRICE, fair odds'} H {h} | D {d} | A {a}"
+        if r["odds_o25"] and r["odds_u25"]:
+            extra += f" | O2.5 {r['odds_o25']} | U2.5 {r['odds_u25']}"
+        rows.append({"lg": r["league"], "home": r["home"], "away": r["away"], "h": h, "d": d, "a": a,
+                     "header": f"{r['league']} | {ko.astimezone(IST):%d %b %H:%M} IST | {r['home']} v {r['away']}",
+                     "extra": extra})
     return rows
-
 
 def upsert_live_watch(new_entries):
     now = datetime.now(IST)
@@ -141,12 +134,11 @@ def main():
                     "header": header, "extra": m_1x2 + (f"\n -> {m_ou}" if m_ou else ""),
                 }
 
-    # Always merge FULL MATCH BOARD from `paper.py today` (0 API credits; catches [mkt-only] cups)
-    today_res = subprocess.run([sys.executable, str(APP / "paper.py"), "today"], capture_output=True, text=True)
-    if today_res.returncode == 0:
-        for row in parse_today_board(today_res.stdout):
-            key = f"{row['lg']}|{row['home'].lower()}|{row['away'].lower()}"
-            fixtures.setdefault(key, row)
+    # Always add the saved board (0 API credits; also has the cups and leagues without a model)
+    for row in saved_fixtures(float(hours)):
+        fixtures.setdefault(f"{row['lg']}|{row['home'].lower()}|{row['away'].lower()}", row)
+    if not fixtures:
+        print(f"No saved matches kick off in the next {hours}h.")
 
     tiered = {k: [] for k, _ in TIER_META}
     watch_records = []
@@ -175,7 +167,7 @@ def main():
         if not items:
             continue
         print(f"\n=== {title} ({len(items)}) ===")
-        for _, text in items[:10]:
+        for _, text in items:
             print(text)
             print("-" * 62)
 
