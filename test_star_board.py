@@ -81,8 +81,9 @@ def test_record_adds_only_alerts_settled_after_the_replay(monkeypatch, tmp_path)
     assert sb.load_records()["OPEN_GAME"][:2] == (11, 8)
 
 
-def test_original_board_keeps_its_leagues():
+def test_both_boards_cover_every_live_league_without_odds_calls():
     from core import LEAGUES, LIVE_LEAGUES
-    assert len(live_board.LEAGUES) == 20 and set(dict(live_board.LEAGUES)) == set(LEAGUES)
-    assert all(LIVE_LEAGUES[code] == slug for code, slug in live_board.LEAGUES)
-    assert len(set(LIVE_LEAGUES.values())) == len(LIVE_LEAGUES)
+    assert dict(live_board.LEAGUES) == LIVE_LEAGUES and set(LEAGUES) < set(LIVE_LEAGUES)
+    assert len(set(LIVE_LEAGUES.values())) == len(LIVE_LEAGUES) == 52
+    source = open(live_board.__file__, encoding="utf-8").read().lower()
+    assert "odds-api" not in source and "oddspapi" not in source and "odds_api" not in source

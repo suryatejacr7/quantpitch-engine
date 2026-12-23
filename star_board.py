@@ -275,7 +275,6 @@ def main():
         return check_leagues()
     if a.audit:
         return audit()
-    live_board.LEAGUES = list(LIVE_LEAGUES.items())
     if not os.environ.get("NTFY_TOPIC"):
         print("[!] NTFY_TOPIC is not set: stars are shown here but not sent to your phone.")
     if not a.watch:

@@ -43,7 +43,7 @@ to a separate branch, so an old copy on Drive can't overwrite newer code.
     python star_board.py --test                  # test notification
     python star_board.py --check-leagues         # which leagues publish live stats
 
-Free: it reads ESPN and never calls The Odds API. `live_board.py` still runs on its own, unchanged.
+Free: it reads ESPN and never calls The Odds API. `live_board.py` still runs on its own, with the same leagues.
 
 Phone alerts: install the ntfy app, subscribe to a long made-up topic name, and set the same name as
 `NTFY_TOPIC` (`setx NTFY_TOPIC "your-name"` on Windows, then open a new window). Anyone who knows the

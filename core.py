@@ -44,7 +44,7 @@ ODDSPAPI = {"E0": 17, "D1": 35, "SP1": 8, "I1": 23, "F1": 34, "E1": 18, "D2": 44
             "EFL": 21, "CDR": 329, "CIT": 328, "IDN": 1015, "BRA": 325}
 # Default odds fetch. The other extra leagues cost credits, so they need an explicit --extra.
 PRIORITY = [*CORE, "UCL", "UEL", "SC0", "B1"]
-# star_board.py only: live scores, no odds and no credits. Never fetched by paper.py.
+# Both live boards: live scores, no odds and no credits. Never fetched by paper.py.
 # Each was checked to publish shot stats (Dec 2026); a league without them can never give a star.
 LIVE_LEAGUES = {
     **{code: slug for code, (_, slug) in LEAGUES.items()},

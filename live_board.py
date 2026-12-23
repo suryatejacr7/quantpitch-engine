@@ -16,8 +16,8 @@ CSV_FIELDS = [
     "signal_key", "signal_text",
 ]
 
-from core import LEAGUES as _CORE_LEAGUES
-LEAGUES = [(code, slug) for code, (_, slug) in _CORE_LEAGUES.items()]
+from core import LIVE_LEAGUES
+LEAGUES = list(LIVE_LEAGUES.items())
 FAILED = set()   # leagues the last scan could not reach
 
 _STOP_TOKENS = {
