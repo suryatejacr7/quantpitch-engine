@@ -60,6 +60,11 @@ the time from the same minutes. The 70% limit was chosen with those same matches
 little less. Live odds were not available, so none of this shows a profit: only bet at or above the
 minimum odds shown.
 
+**Favourite behind** (`comeback.py`): when a strong favourite (62%+ to win before kickoff) is one goal
+behind up to minute 70, `star_board.py` shows and sends the lowest live price worth taking for win or draw,
+win, and scoring again. It needs that match on the saved odds list and on ESPN. `paper.py today` prints the
+same prices ahead of kickoff, also for cups ESPN does not carry (Turkish Cup, Emperor Cup, Saudi Super Cup).
+
 ## Reading the output
 - **Min odds (+3% EV)**: 3% above the value implied by Pinnacle's margin-free price. It is a price
   threshold, not proof of an edge. DNB and 1X/X2 are thresholds derived from 1X2, not quoted odds.

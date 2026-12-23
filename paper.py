@@ -28,8 +28,9 @@ import numpy as np
 import pandas as pd
 import requests
 
+import comeback
 import oddspapi
-from core import CORE, HERE, ODDS_LEAGUES, PRIORITY, DixonColes, blend, devig, ev, kelly, load_matches, score_90
+from core import CORE, HERE, LIVE_LEAGUES, ODDS_LEAGUES, PRIORITY, DixonColes, blend, devig, ev, kelly, load_matches, score_90
 
 IST = timezone(timedelta(hours=5, minutes=30))
 DATA_DIR = Path(os.environ.get("PAPERBOOK_DIR", HERE))
@@ -536,12 +537,23 @@ def print_advice(slate):
         print(f"\n{verdict}: {r['home']} v {r['away']} ({r['league']}, {iso(r['kickoff_utc']).astimezone(IST):%d %b %H:%M} IST)\n   {text}")
     print("\nBET means the price is good compared with Pinnacle, not that it will win. This is still on paper trial.")
 
+def print_comebacks(slate):
+    plans = [(r, p) for r in slate if (p := comeback.plan(r))]
+    if not plans:
+        return
+    print("\n=== IF A STRONG FAVOURITE GOES ONE GOAL BEHIND ===")
+    print("Lowest live price worth taking: win or draw / win, by the minute it is behind. Below that, leave it.")
+    for r, p in plans:
+        note = "" if r["league"] in LIVE_LEAGUES else "  [no live alert for this competition, follow the score yourself]"
+        print(f"{iso(r['kickoff_utc']).astimezone(IST):%d %b %H:%M} {r['league']} {p}{note}")
+
 def today(args):
     """Print the full unfiltered upcoming match board (sorted by Win %) plus any paper picks."""
     cur = now()
     slate = [r for r in read_slate() if iso(r["kickoff_utc"]) > cur]
     if slate:
         print_advice(slate)
+        print_comebacks(slate)
         slate.sort(key=lambda r: -float(r["lean_p"] or 0))
         print(f"\n=== FULL MATCH BOARD ({len(slate)} Upcoming Fixtures — Sorted by Win %, No EV Filter) ===")
         shdr = f"{'KO (IST)':<13} {'LG':<4} {'MATCH':<28} {'xG':<9} {'H/D/A %':<11} {'O2.5':>5} {'BTTS':>5} {'MKT H/D/A':<17} {'TOP LEAN & NOTES'}"

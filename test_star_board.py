@@ -54,8 +54,8 @@ def test_live_board_is_unchanged_and_star_section_follows(monkeypatch, tmp_path,
     monkeypatch.setattr(live_board, "LOG_FILE", tmp_path / "board_alerts.csv")
     monkeypatch.setattr(live_board, "WATCH_FILE", tmp_path / "none.json")
     monkeypatch.setattr(live_board, "fetch_league", lambda item: [match()])
-    _, seen = sb.scan(RECORDS, {})
-    reviews, _ = sb.scan(RECORDS, seen)
+    _, seen, _ = sb.scan(RECORDS, {})
+    reviews, _, _ = sb.scan(RECORDS, seen)
     out = capsys.readouterr().out
     assert ">>> OPEN_GAME -> Over 2.5 Goals" in out and "=== VERIFIED (1 of 1 stars)" in out
     assert reviews[0]["verified"]
