@@ -65,7 +65,7 @@ def saved_fixtures(hours):
             extra += f" | O2.5 {r['odds_o25']} | U2.5 {r['odds_u25']}"
         rows.append({"lg": r["league"], "home": r["home"], "away": r["away"], "h": h, "d": d, "a": a,
                      "header": f"{r['league']} | {ko.astimezone(IST):%d %b %H:%M} IST | {r['home']} v {r['away']}",
-                     "extra": extra, "advice": ": ".join(paper.advice(r)),
+                     "extra": extra, "advice": ": ".join(paper.advice(r)) + f"\n    Lowest prices: {paper.all_five(r)}",
                      "comeback": comeback.favourite(r)})
     return rows
 

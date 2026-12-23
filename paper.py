@@ -114,7 +114,7 @@ SLATE_FIELDS = [
     "kickoff_utc", "league", "home", "away", "xg_h", "xg_a",
     "p_h", "p_d", "p_a", "p_1x", "p_x2", "p_o25", "p_btts",
     "odds_h", "odds_d", "odds_a", "odds_o25", "odds_u25",
-    "lean", "lean_p", "lean_odds", "flags", "model_h", "model_d", "model_a",
+    "lean", "lean_p", "lean_odds", "flags", "model_h", "model_d", "model_a", "more",
 ]
 
 def read_slate():
@@ -134,7 +134,7 @@ def write_slate(rows):
         w.writerows(rows)
     tmp.replace(f)
 
-def _build_slate_row(lg, ko, home, away, p, markets, weights):
+def _build_slate_row(lg, ko, home, away, p, markets, weights, more=None):
     m1 = markets.get("1x2")
     mo = markets.get("ou25")
     flags = []
@@ -202,6 +202,7 @@ def _build_slate_row(lg, ko, home, away, p, markets, weights):
         "lean_odds": lean_odds, "flags": " | ".join(flags),
         "model_h": round(float(p["H"]), 4) if p else "", "model_d": round(float(p["D"]), 4) if p else "",
         "model_a": round(float(p["A"]), 4) if p else "",
+        "more": json.dumps(more, separators=(",", ":")) if more else "",
     }
 
 def api_key():
@@ -357,6 +358,40 @@ def parse_event(ev_):
                        "best": best, "book": book}
     return out
 
+def parse_more(event):
+    """Draw No Bet, Double Chance, BTTS and every goal line, for the slate's "more" column.
+
+    -> {"book": best bettable prices, "fair": Pinnacle's margin-free chances (BTTS and goal lines)}"""
+    names = {"draw_no_bet": ("dnb", (event["home_team"], event["away_team"])), "btts": ("btts", ("Yes", "No")),
+             "double_chance": ("dc", ("1X", "12", "X2"))}
+    book, fair = {}, {}
+    def take(bm, key, prices, store, line=None):
+        if not all(prices):
+            return
+        if bm["key"] == "pinnacle":
+            if key in ("btts", "ou") and (p := devig(prices)) is not None:
+                p = [round(float(v), 4) for v in p]
+                if line:
+                    fair.setdefault("ou", {})[line] = p
+                else:
+                    fair[key] = p
+        elif not bm["key"].startswith(NOT_BETTABLE):
+            old = store.get(line or key) or [0] * len(prices)
+            store[line or key] = [max(o, p) for o, p in zip(old, prices)]
+    for bm in event.get("bookmakers", []):
+        for m in bm.get("markets", []):
+            if m["key"] in names:
+                key, wanted = names[m["key"]]
+                price = {o["name"]: o["price"] for o in m["outcomes"]}
+                take(bm, key, [price.get(n) for n in wanted], book)
+            elif m["key"] == "totals":
+                price = {(o["name"], o["point"]): o["price"] for o in m["outcomes"]}
+                for line in sorted({pt for _, pt in price}):
+                    take(bm, "ou", [price.get((n, line)) for n in ("Over", "Under")], book.setdefault("ou", {}), f"{line:g}")
+    if not book.get("ou"):
+        book.pop("ou", None)
+    return {k: v for k, v in (("book", book), ("fair", fair)) if v}
+
 def model_weight(market, weights):
     return min(float(weights.get("1x2" if market == "1x2" else "ou", MODEL_BLEND_W)), MODEL_BLEND_W)
 
@@ -419,7 +454,7 @@ def signals(args):
                     home, away, loggable = h, a, True
                     if model.ready(h, a):
                         p = model.predict(h, a)
-            slate_new.append(_build_slate_row(lg, ko, home, away, p, markets, weights))
+            slate_new.append(_build_slate_row(lg, ko, home, away, p, markets, weights, parse_more(e)))
             xg = f" | model xG {p['xg_h']:.2f}-{p['xg_a']:.2f}" if p else " | no model"
             print(f"\n{lg} | {ko.astimezone(IST):%a %d %b %H:%M} IST | {home} v {away}{xg}")
             for name, m in markets.items():
@@ -487,43 +522,117 @@ def signals(args):
             known = sorted(set(d[(d.league == lg) & (d.date > d.date.max() - pd.Timedelta(days=400))].home))
             print(f"    {u}  (closest: {difflib.get_close_matches(raw, known, 3, 0.3)})")
 
-def advice(r):
-    """One slate row -> (verdict, plain words). BET needs the rule signals() logs "line" picks by:
-    EV of at least MIN_EV["line"] against Pinnacle's fair price, at odds from MIN_ODDS to MAX_ODDS."""
+BETS = ("Win", "Draw No Bet", "Double Chance", "BTTS", "Goals")   # Surya's five, in the order they are shown
+
+def options(r):
+    """One slate row -> [dict] for the five bet types: bet, name, fair chance p (refunds left out), price,
+    refund (share of the stake expected back), low (lowest price worth taking), value (EV at the saved price)
+    and tested (False for the BTTS estimate, which never makes a BET)."""
     flags = r.get("flags") or ""
-    news = " Check team news first: our model disagrees with the market." if "CHECK NEWS" in flags else ""
     num = lambda k: float(r[k]) if r.get(k) else 0.0
-    sides = []     # (name, fair chance, saved price, lowest price worth taking, market)
-    if "no Pinnacle 1X2" not in flags and num("p_h"):
-        sides += [(f"{r['home']} to win", num("p_h"), num("odds_h"), "1x2"), ("Draw", num("p_d"), num("odds_d"), "1x2"),
-                  (f"{r['away']} to win", num("p_a"), num("odds_a"), "1x2")]
-    if "no Pinnacle O2.5" not in flags and num("p_o25"):
-        sides += [("Over 2.5 goals", num("p_o25"), num("odds_o25"), "ou25"),
-                  ("Under 2.5 goals", 1 - num("p_o25"), num("odds_u25"), "ou25")]
-    if not sides:
+    more = json.loads(r.get("more") or "{}")
+    book, fair = more.get("book", {}), more.get("fair", {})
+    home, away, out = r["home"], r["away"], []
+    def add(bet, name, p, price, refund=0.0, tested=True):
+        if 0 < p < 1:
+            low = math.ceil((1 + MIN_EV["line"] / (1 - refund)) / p * 100 - 1e-9) / 100
+            out.append({"bet": bet, "name": name, "p": p, "price": price or 0.0, "low": low, "tested": tested,
+                        "value": (1 - refund) * ev(p, price) if price else None})
+    has_1x2 = "no Pinnacle 1X2" not in flags and num("p_h") and num("p_a")
+    has_ou = "no Pinnacle O2.5" not in flags and num("p_o25")
+    goals = None
+    if has_1x2:
+        h, d, a = num("p_h"), num("p_d"), num("p_a")
+        add("Win", f"{home} to win", h, num("odds_h"))
+        add("Win", "Draw", d, num("odds_d"))
+        add("Win", f"{away} to win", a, num("odds_a"))
+        dnb, dc = book.get("dnb") or (0, 0), book.get("dc") or (0, 0, 0)
+        add("Draw No Bet", f"{home} Draw No Bet", h / (h + a), dnb[0], d)
+        add("Draw No Bet", f"{away} Draw No Bet", a / (h + a), dnb[1], d)
+        add("Double Chance", f"{home} or draw", h + d, dc[0])
+        add("Double Chance", f"{home} or {away}", h + a, dc[1])
+        add("Double Chance", f"{away} or draw", a + d, dc[2])
+        goals = comeback.rates(max(h, a), min(h, a), num("p_o25") if has_ou else None)
+    btts = book.get("btts") or (0, 0)
+    if fair.get("btts"):
+        yes = fair["btts"][0]
+    elif goals and has_ou:      # from Pinnacle's result and goals prices; the raw figure ran 2.7 points low on 8,000 matches
+        x = math.prod(1 - math.exp(-g) for g in goals)
+        yes = 1 / (1 + math.exp(-math.log(x / (1 - x)) - 0.11))
+    else:
+        yes = 0
+    add("BTTS", "BTTS Yes", yes, btts[0], tested=bool(fair.get("btts")))
+    add("BTTS", "BTTS No", 1 - yes if yes else 0, btts[1], tested=bool(fair.get("btts")))
+    lines = {"2.5": (num("p_o25"), 1 - num("p_o25"))} if has_ou else {}
+    lines |= fair.get("ou", {})
+    prices = book.get("ou", {})
+    if num("odds_o25") and num("odds_u25"):
+        prices = {"2.5": (num("odds_o25"), num("odds_u25")), **prices}
+    offered = [x for x in lines if x in prices] or [x for x in lines if x == "2.5"] or list(lines)
+    for x in offered:
+        refund = _refund(float(x), sum(goals)) if goals else 0.0
+        over, under = prices.get(x) or (0, 0)
+        add("Goals", f"Over {x} goals", lines[x][0], over, refund)
+        add("Goals", f"Under {x} goals", lines[x][1], under, refund)
+    return out
+
+def _refund(line, goals):
+    """Share of the stake returned on average at this goal line: all on a whole-number hit, half on a quarter line."""
+    at = lambda n: math.exp(-goals) * goals ** n / math.factorial(n)
+    if line % 1 == 0:
+        return at(int(line))
+    return 0.0 if line % 1 == 0.5 else at(round(line)) / 2
+
+def _offer(o):
+    return f"{o['name']} at {o['low']:.2f} or higher"
+
+def _saved(o):
+    return f"saved price {o['price']:.2f}" if o["price"] else "no bookmaker price saved"
+
+def advice(r):
+    """One slate row -> (verdict, plain words). BET needs the value rule signals() logs "line" picks by:
+    EV of at least MIN_EV["line"] against Pinnacle's fair price, at odds from MIN_ODDS to MAX_ODDS."""
+    every = options(r)
+    tested = [o for o in every if o["tested"]]
+    if not tested:
         return "SKIP", "no Pinnacle price saved, so the value can't be checked."
-    sides = [(n, p, price, math.ceil((1 + MIN_EV["line"]) / p * 100 - 1e-9) / 100, m) for n, p, price, m in sides if p > 0]
-    value = [s for s in sides if MIN_ODDS <= s[2] <= MAX_ODDS and ev(s[1], s[2]) >= MIN_EV["line"]]
+    news = " Check team news first: our model disagrees with the market." if "CHECK NEWS" in (r.get("flags") or "") else ""
+    in_range = lambda x: MIN_ODDS <= x <= MAX_ODDS
+    value = [o for o in tested if in_range(o["price"]) and o["price"] >= o["low"]]
+    tested = [o for o in tested if o["name"] != "Draw"]      # not one of the five: only a clear BET is worth a mention
+    near = [o for o in tested if o["price"] and in_range(o["low"]) and o["low"] <= o["price"] * NEAR_PRICE]
+    unpriced = [o for o in tested if not o["price"] and in_range(o["low"]) and o["bet"] in ("Win", "Goals")]
     if value:
-        name, p, price, low, _ = max(value, key=lambda s: ev(s[1], s[2]))
-        return "BET", (f"{name}. Saved price {price:.2f}, lowest worth taking {low:.2f}. "
-                       f"Fair chance {p:.0%}, so this price pays a little more than it should.{news}")
-    top = {m: max((s for s in sides if s[4] == m), key=lambda s: s[1]) for m in {s[4] for s in sides}}
-    wait, low_price = [], []
-    for s in sides:
-        name, p, price, low, m = s
-        if not MIN_ODDS <= low <= MAX_ODDS:
+        o = max(value, key=lambda o: o["value"])
+        return "BET", (f"{o['name']}. Saved price {o['price']:.2f}, lowest worth taking {o['low']:.2f}. "
+                       f"Fair chance {o['p']:.0%}, so this price pays a little more than it should.{news}")
+    if near:
+        o = max(near, key=lambda o: o["price"] / o["low"])
+        return "WAIT FOR PRICE", f"only take {_offer(o)} ({_saved(o)}, chance {o['p']:.0%}).{news}"
+    if unpriced and not any(o["price"] for o in tested if o["bet"] == "Win"):
+        o = max(unpriced, key=lambda o: o["p"])
+        return "WAIT FOR PRICE", f"only take {_offer(o)} ({_saved(o)}, chance {o['p']:.0%}).{news}"
+    priced = [o for o in tested if o["price"]]
+    if not priced:
+        return "SKIP", f"nothing has a fair price between {MIN_ODDS:.2f} and {MAX_ODDS:.2f}.{news}"
+    o = max(priced, key=lambda o: o["price"] / o["low"])
+    return "SKIP", f"every saved price is too low or outside {MIN_ODDS:.2f} to {MAX_ODDS:.2f}. Closest: {o['name']} at {o['price']:.2f}, needs {o['low']:.2f}.{news}"
+
+def all_five(r):
+    """Each bet type in brief, likeliest side: lowest price worth taking, then the saved price."""
+    out, every = [], options(r)
+    for bet in BETS:
+        side = [o for o in every if o["bet"] == bet and o["name"] != "Draw" and o["name"] != f"{r['home']} or {r['away']}"]
+        if not side:
+            out.append(f"{bet}: no fair price")
             continue
-        if price and low <= price * NEAR_PRICE:
-            wait.append((p, f"{name} at {low:.2f} or higher (saved price {price:.2f}, chance {p:.0%})"))
-        elif not price and s is top[m]:
-            wait.append((p, f"{name} at {low:.2f} or higher (no bookmaker price saved, chance {p:.0%})"))
-        elif price and s is top[m]:
-            low_price.append(f"{name} at {price:.2f} pays too little, it needs {low:.2f}.")
-    if wait:
-        picks = " OR ".join(text for _, text in sorted(wait, reverse=True)[:2])
-        return "WAIT FOR PRICE", " ".join([f"only take {picks}.", *low_price]) + news
-    return "SKIP", " ".join(low_price or [f"no side has a fair price between {MIN_ODDS:.2f} and {MAX_ODDS:.2f} close to what is offered."]) + news
+        if bet == "Goals" and any(o["price"] for o in side):    # many lines: the one nearest its lowest price
+            o = max(side, key=lambda o: o["price"] / o["low"])
+        else:
+            o = max(side, key=lambda o: o["p"])
+        now_at = f"now {o['price']:.2f}" if o["price"] else "no price saved"
+        out.append(f"{o['name']} {o['low']:.2f} ({now_at}{'' if o['tested'] else ', our estimate'})")
+    return " | ".join(out)
 
 def print_advice(slate):
     order = {"BET": 0, "WAIT FOR PRICE": 1, "SKIP": 2}
@@ -531,10 +640,11 @@ def print_advice(slate):
     count = lambda v: sum(x[0] == v for x in lines)
     print(f"\n=== WHAT TO DO ({count('BET')} BET | {count('WAIT FOR PRICE')} WAIT FOR PRICE | {count('SKIP')} SKIP) ===")
     print("Check the price on Dafabet before you bet. If it is below the lowest price shown, don't take it.")
+    print("'Lowest prices' covers Win, Draw No Bet, Double Chance, BTTS and Goals: the price to wait for, then the saved one.")
     if not count("BET"):
         print("No match is a bet at the saved prices. No bet is a normal result.")
     for verdict, text, r in lines:
-        print(f"\n{verdict}: {r['home']} v {r['away']} ({r['league']}, {iso(r['kickoff_utc']).astimezone(IST):%d %b %H:%M} IST)\n   {text}")
+        print(f"\n{verdict}: {r['home']} v {r['away']} ({r['league']}, {iso(r['kickoff_utc']).astimezone(IST):%d %b %H:%M} IST)\n   {text}\n   Lowest prices: {all_five(r)}")
     print("\nBET means the price is good compared with Pinnacle, not that it will win. This is still on paper trial.")
 
 def print_comebacks(slate):

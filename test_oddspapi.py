@@ -70,6 +70,18 @@ def test_board_reads_like_the_odds_api(api):
     assert len(api.calls) == 3      # fixtures, then one per book
 
 
+def test_other_bet_types_come_from_the_same_requests(api):
+    api.fixtures = [_fixture("id1", 1015, "Persija", "Persib")]
+    api.odds = {(1015, b): [_odds("id1", b, (2.0, 3.5, 4.0), (1.9, 1.95))] for b in oddspapi.BOOKS}
+    api.odds[(1015, "dafabet")][0]["bookmakerOdds"]["dafabet"]["markets"] |= {
+        "10214": _market(("10214", "10215"), (1.45, 2.6)), "101902": _market(("101902", "101903", "101904"), (1.25, 1.3, 1.8)),
+        "104": _market(("104", "105"), (1.7, 2.1)), "10174": _market(("10174", "10175"), (2.3, 1.6))}
+    more = paper.parse_more(oddspapi.board(["IDN"], NOW, 24)[0]["IDN"][0])
+    assert more["book"] == {"dnb": [1.45, 2.6], "dc": [1.25, 1.3, 1.8], "btts": [1.7, 2.1],
+                            "ou": {"2.5": [1.9, 1.95], "3": [2.3, 1.6]}}
+    assert list(more["fair"]["ou"]) == ["2.5"] and len(api.calls) == 3
+
+
 def test_leagues_are_batched_by_five(api):
     codes = ["E0", "D1", "SP1", "I1", "F1", "E1"]
     api.fixtures = [_fixture(f"id{i}", core.ODDSPAPI[c], "A", "B") for i, c in enumerate(codes)]
