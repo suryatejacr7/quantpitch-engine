@@ -20,6 +20,11 @@ details{margin-top:14px}summary{cursor:pointer;font-weight:600}[hidden]{display:
 </style></head><body><main>
 <label for="match">Match</label>
 <div class="row"><select id="match"></select><button id="refresh" class="fit" type="button">Refresh</button></div>
+<div id="typed" hidden>
+<div id="names" class="row"><div><label for="home">Home team</label><input id="home" autocomplete="off"></div><div><label for="away">Away team</label><input id="away" autocomplete="off"></div></div>
+<div class="row"><div><label for="minute">Minute</label><input id="minute" placeholder="60 or HT" autocomplete="off"></div>
+<div><label for="score_h">Score</label><div class="row"><input id="score_h" inputmode="numeric" value="0" aria-label="Home goals"><input id="score_a" inputmode="numeric" value="0" aria-label="Away goals"></div></div>
+<div><label for="red_h">Red cards</label><div class="row"><input id="red_h" inputmode="numeric" value="0" aria-label="Home red cards"><input id="red_a" inputmode="numeric" value="0" aria-label="Away red cards"></div></div></div></div>
 <label for="bet">Bet</label><select id="bet"></select>
 <label for="price">Live price at Dafabet</label><input id="price" inputmode="decimal" placeholder="1.85" autocomplete="off">
 <fieldset><legend>Your own call, before you see ours</legend><div class="row pick">
@@ -29,33 +34,46 @@ details{margin-top:14px}summary{cursor:pointer;font-weight:600}[hidden]{display:
 <input id="p1" inputmode="decimal" aria-label="Home price before kickoff"><input id="p2" inputmode="decimal" aria-label="Draw price before kickoff"><input id="p3" inputmode="decimal" aria-label="Away price before kickoff"></div></div>
 <button id="go" type="button">Check</button>
 <div id="out" aria-live="polite"></div>
-<details id="rec"><summary>Your calls against the system</summary><div id="lines" class="soft">Loading results…</div></details>
+<details id="rec"><summary>Your calls against the system</summary><div id="finals"></div><div id="lines" class="soft">Loading results…</div></details>
 </main><script>
 const $=id=>document.getElementById(id),el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e}
-let matches=[]
+let matches=[],listed=[],filled=""
+const F=["home","away","minute","score_h","score_a","red_h","red_a"],P=["p1","p2","p3"],vals=()=>P.map(p=>$(p).value.trim().replace(",","."))
+const hand=()=>$("match").value.startsWith("hand"),fromList=()=>listed[+$("match").value.split(":")[1]]
+function typed(){const o=Object.fromEntries(F.map(f=>[f,$(f).value])),l=fromList();if(l)o.league=l.league;return o}
 async function post(path,body){let r;try{r=await fetch(path.slice(1),{method:"POST",body:JSON.stringify(body||{})})}catch{throw Error("The check is not running. Run its cell again.")}
  const j=await r.json().catch(()=>({error:"The check is not running. Run its cell again."}));if(!r.ok||j.error)throw Error(j.error||"Try again.");return j}
 const now=()=>matches.find(m=>m.id===$("match").value)
-function bets(){const keep=$("bet").value,m=now();$("bet").replaceChildren(...(m?m.bets:[]).map(([v,n])=>new Option(n,v)));if([...$("bet").options].some(o=>o.value===keep))$("bet").value=keep}
-function other(){$("pre").hidden=true;for(const p of["p1","p2","p3"])$(p).value="";$("bet").value="";bets();$("out").replaceChildren()}
-async function load(){const keep=$("match").value;$("refresh").disabled=true;if(!matches.length)$("match").replaceChildren(new Option("Loading live matches…",""))
- try{const r=await post("/matches");matches=r.matches;$("match").replaceChildren(...(matches.length?matches.map(m=>new Option(m.label,m.id)):[new Option(r.failed===r.leagues?"Scores can't be reached. Try Refresh.":"No live matches right now","")]))
- if(matches.some(m=>m.id===keep))$("match").value=keep;else other();bets()}catch(e){$("match").replaceChildren(new Option(e.message,""))}$("refresh").disabled=false}
+function fill(list){const keep=$("bet").value;$("bet").replaceChildren(...list.map(([v,n])=>new Option(n,v)));if([...$("bet").options].some(o=>o.value===keep))$("bet").value=keep}
+async function bets(){if(!hand())return fill(now()?now().bets:[]);const at=$("match").value;try{const r=await post("/bets",typed());if($("match").value===at)fill(r.bets)}catch{}}
+function other(){const h=hand(),l=h&&fromList();$("typed").hidden=$("pre").hidden=!h;$("names").hidden=!!l;for(const f of F)$(f).value=/_/.test(f)?"0":"";if(l){$("home").value=l.home;$("away").value=l.away}
+ P.forEach((p,i)=>$(p).value=l?l.pre[i]:"");filled=l?vals().join():"";$("bet").replaceChildren();$("out").replaceChildren();return bets()}
+const labelOf=()=>$("match").selectedOptions[0]?.textContent
+async function load(){const keep=$("match").value,name=labelOf();$("refresh").disabled=true;if(!$("match").options.length)$("match").replaceChildren(new Option("Loading live matches…",""))
+ try{const r=await post("/matches");matches=r.matches;listed=r.listed
+ const g=el("optgroup"),h=el("optgroup");g.label=r.failed===r.leagues?"Scores can't be reached. Try Refresh.":matches.length?"Live scores found for you":"No match with live scores right now";h.label="No live scores: you type them"
+ g.append(...matches.map(m=>new Option(m.label,m.id)));h.append(...listed.map((m,i)=>new Option(m.label,"hand:"+i)),new Option("Another match: type it in","hand"))
+ $("match").replaceChildren(g,h);const same=[...$("match").options].find(o=>keep.startsWith("hand")?o.textContent===name:o.value===keep);if(same){$("match").value=same.value;if(!hand())bets()}else other()}catch(e){$("match").replaceChildren(new Option(e.message,""))}$("refresh").disabled=false}
 function show(r){const o=$("out"),v=el("div",null,"verdict "+r.system.split(" ")[0]);v.append(el("b",r.system),el("div",r.bet+" at "+r.price.toFixed(2)))
  if(r.chance!=null)v.append(el("div","Chance "+Math.round(r.chance*100)+"%. "+(r.lowest?"Bet only at "+r.lowest.toFixed(2)+" or higher.":"Too unlikely for a price we can trust.")))
  o.replaceChildren(v,el("p",r.reason));for(const w of r.warnings)o.append(el("p",w,"soft"))
- o.append(el("p",`Based on ${r.clock} ${r.match}. ${r.shots?r.shots+". ":""}If your screen shows a different score, wait a minute and check again.`,"soft"))
+ o.append(el("p",`Based on ${r.clock} ${r.match}. ${r.shots?r.shots+". ":""}${r.typed?"After the match, type the final score under Your calls against the system.":"If your screen shows a different score, wait a minute and check again."}`,"soft"))
  const row=el("div",null,"row"),i=el("input"),b=el("button","Save stake","fit");i.inputMode="decimal";i.placeholder="Placed it? Type your stake in ₹";i.setAttribute("aria-label","Your stake in rupees")
  b.onclick=async()=>{try{await post("/stake",{id:r.id,stake:i.value});b.textContent="Saved"}catch(e){b.textContent="Not saved"}};row.append(i,b);o.append(row)
  if(r.others){const d=el("details"),t=el("table"),h=el("tr");h.append(el("th","Bet"),el("th","Chance"),el("th","Lowest price"));t.append(h)
   for(const x of r.others){const q=el("tr");q.append(el("td",x.name),el("td",Math.round(x.chance*100)+"%"),el("td",x.lowest?x.lowest.toFixed(2):"none"));t.append(q)}
   d.append(el("summary","Every other bet on this match"),t);o.append(d)}}
-$("go").onclick=async()=>{const m=now(),me=document.querySelector("[name=me]:checked"),say=t=>$("out").replaceChildren(el("p",t))
+$("go").onclick=async()=>{const h=hand(),m=h||now(),me=document.querySelector("[name=me]:checked"),say=t=>$("out").replaceChildren(el("p",t))
  if(!m)return say("Pick a live match first.");if(!$("price").value.trim())return say("Type the live price first.");if(!me)return say("Pick your own call first, so your gut gets a fair score.")
  $("go").disabled=true;$("go").textContent="Checking…"
- try{const r=await post("/check",{match:m.id,league:m.league,bet:$("bet").value,price:$("price").value.replace(",","."),me:me.value,pre:$("pre").hidden?[]:["p1","p2","p3"].map(p=>$(p).value.replace(",","."))})
+ try{const r=await post("/check",{...(h?{manual:typed()}:{match:m.id,league:m.league}),bet:$("bet").value,price:$("price").value.replace(",","."),me:me.value,pre:$("pre").hidden||h&&filled&&vals().join()===filled?[]:vals()})
   show(r);if(r.need_pre)$("pre").hidden=false;me.checked=false;if($("rec").open)record()}catch(e){say(e.message)}
  $("go").disabled=false;$("go").textContent="Check"}
-async function record(){try{const r=await post("/record");$("lines").replaceChildren(...r.lines.map(t=>el("p",t)))}catch(e){$("lines").textContent=e.message}}
+async function record(){try{const r=await post("/record");$("lines").replaceChildren(...r.lines.map(t=>el("p",t)));finals(r.unfinished)}catch(e){$("lines").textContent=e.message}}
+function finals(list){$("finals").replaceChildren(...(list.length?[el("p","Type the score after 90 minutes, without extra time or penalties:")]:[]),...list.map(m=>{const d=el("div"),row=el("div",null,"row"),a=el("input"),b=el("input"),s=el("button","Save","fit")
+ for(const[x,t]of[[a,m.home],[b,m.away]]){x.inputMode="numeric";x.placeholder=t;x.setAttribute("aria-label","Final goals, "+t)}
+ s.onclick=async()=>{try{await post("/final",{id:m.id,home:a.value,away:b.value});s.textContent="Saved";const r=await post("/record");$("lines").replaceChildren(...r.lines.map(t=>el("p",t)))}catch(e){s.textContent="Save";$("lines").replaceChildren(el("p",e.message))}}
+ row.append(a,b,s);d.append(el("p",`${m.home} v ${m.away}, ${m.day}`),row);return d}))}
+for(const f of["home","away","score_h","score_a"])$(f).onchange=bets
 $("rec").ontoggle=()=>{if($("rec").open)record()};$("match").onchange=other;$("refresh").onclick=load;$("price").onkeydown=e=>{if(e.key==="Enter")$("go").click()};load()
 </script></body></html>

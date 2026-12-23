@@ -43,6 +43,11 @@ def rates(win, lose, over=None, line=2.5):
         x = np.clip(x, -3.5, 2.0)
     return np.exp(x)
 
+def usual_over(win, draw, lose):
+    """Usual chance of over 2.5 goals at these win prices, for matches without a goals price. Fitted on 6,261 matches
+    before 2026. Without it, chances of both teams scoring and more goals came out about 4 to 5 points too low."""
+    return float(np.clip(1.236 - 2.517 * draw - 0.348 * abs(win - lose), 0.3, 0.85))
+
 FEATURES = ["constant", "home", "own rate", "other rate", "one up", "two up", "one down", "two down",
             "up late", "down late", "level late", "man more", "man fewer",
             "own shots", "own on target", "own corners", "other shots", "other on target", "other corners"]
