@@ -66,6 +66,24 @@ COLS = ["league", "date", "home", "away", "hg", "ag", "hst", "ast",
         "oh", "od", "oa", "oo", "ou", "ch", "cd", "ca", "co", "cu",
         "ach", "acd", "aca", "aco", "acu"]   # c* = Pinnacle closing, ac* = market-average closing
 
+# ---------------------------------------------------------------- scores
+def score_90(comp):
+    """(home, away) after 90 minutes from an ESPN match summary's competition, or None if not finished.
+
+    Bets settle on 90 minutes, so a cup tie that went on counts its first two periods only.
+    """
+    try:
+        status = comp["status"]["type"]["name"]
+        side = {c["homeAway"]: c for c in comp["competitors"]}
+        if status in ("STATUS_FULL_TIME", "STATUS_FINAL"):
+            return int(side["home"]["score"]), int(side["away"]["score"])
+        if status in ("STATUS_FINAL_AET", "STATUS_FINAL_PEN"):
+            first, second = ([int(side[k]["linescores"][i]["displayValue"]) for k in ("home", "away")] for i in (0, 1))
+            return first[0] + second[0], first[1] + second[1]
+    except (KeyError, IndexError, TypeError, ValueError):
+        pass
+    return None
+
 # ---------------------------------------------------------------- data
 def _season_codes(first=2016, today=None):
     today = today or pd.Timestamp.today()

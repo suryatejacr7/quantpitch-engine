@@ -75,7 +75,7 @@ minimum odds shown.
 - Core leagues: football-data.co.uk results.
 - Anything still open: free ESPN scores, then the source that priced the bet, last 3 days only
   (The Odds API: 2 credits per league. OddsPapi: 1 request per match).
-  In cup knockouts check the score is the 90-minute one.
+  A cup tie that goes to extra time or penalties is settled on its 90-minute score.
 - Closing price (CLV): Pinnacle closing from football-data, or the market-average closing when that is
   missing (all of 2026-27). Free, core leagues only. `close` is optional and costs credits.
 - Live: ESPN full-time score. A "next goal" row where both teams scored later needs

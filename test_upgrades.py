@@ -218,3 +218,30 @@ def test_espn_is_asked_by_month_not_by_range(monkeypatch):
     monkeypatch.setattr(paper.requests, "get", lambda url, params, **kw: asked.append(params["dates"]) or Reply())
     paper.espn_events("eng.1", datetime(2026, 12, 30), datetime(2027, 1, 2))
     assert asked == ["202612", "202701"]
+
+
+def _cup_tie(status, home, away):
+    """An ESPN competition: final scores after extra time, then goals per period."""
+    side = lambda ha, x: {"homeAway": ha, "score": str(x[0]), "linescores": [{"displayValue": str(g)} for g in x[1:]]}
+    return {"status": {"type": {"name": status}}, "competitors": [side("home", home), side("away", away)]}
+
+
+def test_cup_ties_settle_on_90_minutes():
+    # Leverkusen v Leipzig, 2 Dec 2026: 4-5 after extra time, 3-3 after 90 minutes
+    assert core.score_90(_cup_tie("STATUS_FINAL_AET", (4, 1, 2, 0, 1), (5, 2, 1, 1, 1))) == (3, 3)
+    # Guadalajara v Cruz Azul: level on penalties after two extra-time goals, 1-0 after 90 minutes
+    assert core.score_90(_cup_tie("STATUS_FINAL_PEN", (2, 0, 1, 0, 1, 4), (1, 0, 0, 0, 1, 5))) == (1, 0)
+    assert core.score_90(_cup_tie("STATUS_FULL_TIME", (2, 1, 1), (0, 0, 0))) == (2, 0)
+    assert core.score_90(_cup_tie("STATUS_FINAL_AET", (2,), (1,))) is None      # no periods: never guess
+    assert core.score_90(_cup_tie("STATUS_HALFTIME", (1, 1), (0, 0))) is None
+
+
+def test_paper_bets_use_the_90_minute_score(monkeypatch):
+    listed = _cup_tie("STATUS_FINAL_AET", (4,), (5,))
+    for c, name in zip(listed["competitors"], ("Leverkusen", "Leipzig")):
+        c["team"] = {"displayName": name}
+    event = {"id": "7", "date": "2026-12-02T17:00Z", "competitions": [listed]}
+    monkeypatch.setattr(paper, "espn_events", lambda *a: [event])
+    monkeypatch.setattr(paper, "espn_final", lambda code, i: (3, 3) if i == "7" else None)
+    start = paper.iso(event["date"])
+    assert [g[3:] for g in paper.espn_scoreboard_scores("CDR", start, start)] == [(3, 3)]
