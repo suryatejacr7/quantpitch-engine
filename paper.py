@@ -583,7 +583,7 @@ def options(r):
         if 0 < p < 1:
             low = math.ceil((1 + MIN_EV["line"] / (1 - refund)) / p * 100 - 1e-9) / 100
             o = {"market": market, "selection": selection}
-            out.append({**o, "bet": bet_type(market), "name": bet_name({**r, **o}), "p": p, "price": price or 0.0,
+            out.append({**o, "bet": bet_type(market), "name": bet_name({**r, **o}), "p": p, "price": price or 0.0, "refund": refund,
                         "low": low, "tested": tested,
                         "value": (1 - refund) * ev(p, price) if price else None})
     has_1x2 = "no Pinnacle 1X2" not in flags and num("p_h") and num("p_a")

@@ -33,10 +33,10 @@ prices for them are missing or rarely passed the rule. They keep the older rule 
 Cups and extra leagues use the price with general corrections only, and were not part of the test: they need the
 2% margin and always get the small stake.
 
-**Two prices that disagree:** no bet and no place in the likely list when Dafabet and Pinnacle, margins removed, are more than 8 points
+**Two prices that disagree:** no bet and no ticket leg when Dafabet and Pinnacle, margins removed, are more than 8 points
 apart. That happened for 2 in 10,000 past prices, so one of them is probably out of date, often after team news.
 
-Cells 2 and 3 (`shortlist.py`, `paper.py today`) take their grade, lowest price and stake from `picks.py`, so all three agree.
+Cells 2 and 3 (`shortlist.py`, `paper.py today`) take their grade, lowest price and stake from `picks.py`, so all three agree. LIKELY there means a possible ticket leg.
 The older card with quarter-Kelly stakes is gone; the `line` and `model` rows stay in the paper record.
 
 ## Match sheet
@@ -80,20 +80,24 @@ prices from before kickoff; any other match needs its three win/draw/win prices 
 Your own call is asked before the answer is shown. `live_checks.csv` on Drive keeps both, and the price you typed, so the
 two can be compared by win rate and profit, skipped bets included. No past live prices exist, so **profit is not tested**.
 
-## Most likely to win
-A separate list: up to five bets with the best chance (60%+) at 1.20 or higher, whatever the price is worth, plus the best same-day double.
-Prices are marked good, fair (worth 96% of a break-even price or more) or poor. Logged as `likely`, apart from `pick` and `lean`;
-leagues without a free score feed are shown but not logged. Past seasons (2019-26, Bet365 win prices; Double Chance and Draw No Bet
-prices worked out from them):
+## Tickets
+First on the page: the likeliest bets (60%+) for each group of kickoffs in India time, early (before 19:00), mid (19:00 to 22:30) and late,
+as a double, a single and a treble, to place at the price shown. Three legs at most, one bet per match, likeliest bet type at 1.20 or
+higher; a strong team's win may be a leg from 1.10; goals only if nothing else fits. The page names a price each leg may still drop to
+(94% of a break-even price). Legs are logged as `likely`, apart from `pick` and `lean`, and the paper doubles and trebles are built from
+them. Leagues without a free score feed are shown but not logged, so paper tickets can differ from the page there.
 
-| | Bets | Won | Profit |
+The price rule for a leg is 96% of a break-even price, where a BET needs 100% (or 102%). Tested on 26,527 matches (2019-26, Bet365 win prices;
+Double Chance and Draw No Bet prices worked out from them; no BTTS or goals), profit per ₹100 with won in brackets:
+
+| Lowest price allowed | Single | Double | Treble |
 |---|---|---|---|
-| Top five a day, any price | 7,211 | 72% | -3.3% (±1.2) |
-| Top five a day, good or fair price | 4,709 | 74% | -2.0% (±1.6) |
-| Doubles of the top two, good or fair | 1,119 | 57% | -3.8% (±4.7) |
-| Trebles of the top three, good or fair | 886 | 42% | -5.2% (±7.0) |
+| Any | -2.3 ±1.7 (80%) | -4.2 ±2.7 (64%) | -9.3 ±3.7 (48%) |
+| 94% | -2.5 ±1.8 (80%) | -4.3 ±2.8 (63%) | -8.5 ±3.9 (48%) |
+| **96%** | -2.6 ±2.0 (78%) | -2.6 ±3.4 (61%) | -6.8 ±5.1 (44%) |
+| 97% | -2.7 ±2.3 (76%) | +0.5 ±4.3 (60%) | +1.1 ±7.2 (46%) |
 
-No stake printed is above ₹300.
+A match where the two bookmakers disagree on any bet gives no leg. A returned stake counts as won here. 97% leaves a third fewer doubles, and the gap to 96% is within luck. No stake printed is above ₹300.
 
 ## Leagues
 - Core (modelled): E0 D1 SP1 I1 F1 E1 D2 N1 P1 T1
