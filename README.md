@@ -39,6 +39,16 @@ apart. That happened for 2 in 10,000 past prices, so one of them is probably out
 Cells 2 and 3 (`shortlist.py`, `paper.py today`) take their grade, lowest price and stake from `picks.py`, so all three agree.
 The older card with quarter-Kelly stakes is gone; the `line` and `model` rows stay in the paper record.
 
+## Match sheet
+    python match_sheet.py "Olympiacos" "AEK Athens"          # facts by layer, no prices, about 5 seconds
+    python match_sheet.py "Olympiacos" "AEK Athens" --price  # also opening price against the price now
+    python match_sheet.py "Olympiacos" "AEK Athens" --live   # score, shots, cards and latest events
+
+Free ESPN data, no key: table, home and away records, form, goal habits, shots, style, rest, meetings, and the usual starters checked
+against the line-up once it is out. It prints NOT FOUND for gaps and lists what must be looked up by hand (team news, coach, xG, referee,
+weather). It gives no advice. The steps around it are in `Football/RESEARCH.md` in MD_Setup. Not covered: teams whose league ESPN lacks
+(Thailand, Malaysia, UAE, lower Turkish and Saudi divisions).
+
 ## Stakes and the tier ladder
 Stakes are a share of the current bankroll: main (wins at 60%+ in the ten tested leagues) / small (all other bets).
 Level 1: 3% / 1.5%. Level 2: 4% / 2% after 50 finished picks. Level 3: 5% / 2.5% after 100. Level 4: 7% / 3.5% after 200.
