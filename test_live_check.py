@@ -206,7 +206,7 @@ def test_started_matches_missing_from_the_feed_come_from_the_price_list(monkeypa
     assert lc.price_before(m) == ([0.16, 0.2, 0.64, 2.5, 0.6], "Pinnacle")
     assert lc.price_before(lc.typed_match(HAND)) == (None, "")
     odd = lc.typed_match({**HAND, **{k: listed[1][k] for k in ("home", "away", "league")}})
-    assert "may be a mistake" in lc.judge(odd, "away", 1.5, lc.price_before(odd)[0], MODEL)["warnings"][-1]
+    assert "team news" in lc.judge(odd, "away", 1.5, lc.price_before(odd)[0], MODEL)["warnings"][-1]
 
 
 def test_typed_win_prices_still_get_a_sensible_goal_count():

@@ -39,7 +39,7 @@ BET_EDGE, MIN_GAP = 0.05, 0.03      # a BET pays 5% more than fair and beats the
 UNTESTED_EDGE = 0.10                # for leagues that were not in the test
 FAIR_COST = 0.03                    # FAIR reaches down to a price that loses 3% in the long run
 TOO_GOOD = 0.12                     # a gap this big nearly always means news the feed has not shown yet
-EXTREME = 0.93                      # a favourite this strong before kickoff is more often a wrong price than a real one
+EXTREME = 0.93                      # a favourite this strong before kickoff usually has a reason worth checking
 ENOUGH = 50                         # decided calls before a record says anything
 TYPED = "typed:"                    # match ids of matches typed in by hand
 OTHER = "OTHER"                     # league of a typed match that is not on the nightly price list
@@ -230,8 +230,8 @@ def judge(m, bet, price, pre, model):
     if not tested:
         warnings.append(f"This league was not in the test, so trust the chance less. A BET must pay {UNTESTED_EDGE:.0%} more than fair here, not {BET_EDGE:.0%}.")
     if max(pre[:3]) > EXTREME:
-        warnings.append(f"The price before kickoff made one team {max(pre[:3]):.0%} to win. That is rare and may be a mistake in the list. "
-                        "Check it, and type the right prices if it is wrong.")
+        warnings.append(f"The price before kickoff made one team {max(pre[:3]):.0%} to win. That is rare but can be right, for example "
+                        "when the other side fields a youth team. Check the team news before you trust it.")
     if c > 0.995:
         return {"system": "NO ANSWER", "reason": "This bet is already won or nearly certain on the score we have. Check the score on your screen.", "warnings": warnings}
     reason, gap = why(m, bet, c, price, w / (w + l)), c - 1 / price
