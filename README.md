@@ -84,7 +84,8 @@ minimum odds shown.
 ## Second odds source (optional)
 Set `ODDS_API_KEY_2` to an OddsPapi key (oddspapi.io, free: 250 pre-match requests a month) and `signals`:
 - takes Pinnacle and **Dafabet** prices from OddsPapi, so a `line` bet is one Dafabet itself offers;
-- covers every league, plus Indonesia (`IDN`) and Brazil (`BRA`);
+- covers every league, plus Indonesia (`IDN`), Brazil (`BRA`), and the cups `KSC` (Saudi King's Cup),
+  `SSC` (Saudi Super Cup), `JEC` (Emperor Cup) and `TKC` (Turkish Cup);
 - asks The Odds API only for leagues OddsPapi could not price.
 
 One run costs 1 request, plus 2 per 5 leagues playing. It stops by itself before the monthly limit.
