@@ -101,10 +101,9 @@ def test_old_months_are_read_once_and_a_dead_feed_keeps_them(tmp_path, monkeypat
     assert list(fb.months(date(2024, 2, 1)))[-2:] == ["202401", "202402"]
 
 
-def test_the_match_sheet_warns_without_showing_a_price(model, monkeypatch):
-    monkeypatch.setattr(fb, "Model", lambda: model)
+def test_the_match_sheet_warns_without_showing_a_price(model):
     line = lambda h, d, a: {"odds": [{"provider": {"name": "Book"}, "homeTeamOdds": {"moneyLine": h}, "drawOdds": {"moneyLine": d}, "awayTeamOdds": {"moneyLine": a}}]}
-    text = "\n".join(match_sheet.football_lines(("Alpha", "Delta"), ("A", "D"), None, line(150, 230, 180)))
+    text = "\n".join(match_sheet.football_lines(("Alpha", "Delta"), ("A", "D"), None, line(150, 230, 180), model))
     assert "WARNING:** the bookmakers rate Alpha much lower" in text and "2.5" not in text
-    assert "no big disagreement" in "\n".join(match_sheet.football_lines(("Alpha", "Delta"), ("A", "D"), None, line(-900, 900, 1800)))
-    assert match_sheet.MISSING in "\n".join(match_sheet.football_lines(("Alpha", "X"), ("A", "x"), None, None))
+    assert "no big disagreement" in "\n".join(match_sheet.football_lines(("Alpha", "Delta"), ("A", "D"), None, line(-900, 900, 1800), model))
+    assert match_sheet.MISSING in "\n".join(match_sheet.football_lines(("Alpha", "X"), ("A", "x"), None, None, model))

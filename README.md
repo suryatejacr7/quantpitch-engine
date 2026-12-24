@@ -68,11 +68,14 @@ A favourite alert during a match also says whether Surya's comeback rule fits: o
     python match_sheet.py "Olympiacos" "AEK Athens"          # facts by layer, no prices, about 5 seconds
     python match_sheet.py "Olympiacos" "AEK Athens" --price  # also opening price against the price now
     python match_sheet.py "Olympiacos" "AEK Athens" --live   # score, shots, cards and latest events
+    python match_sheet.py "Olympiacos" "AEK Athens" --back away  # make the case for the away team
 
 Free ESPN data, no key: table, home and away records with scorelines, goals over the season, form, goal habits, shots, style, rest,
 five seasons of meetings (also at this ground), and the usual starters checked
 against the line-up once it is out. It prints NOT FOUND for gaps and lists what must be looked up by hand (team news, coach, xG, referee,
-weather). It gives no advice. The steps around it are in `Football/RESEARCH.md` in MD_Setup. Not covered: teams whose league ESPN lacks
+weather). The case at the end (`case.py`) turns the facts into reasons: will each side score, what kind of match that makes and which bet type fits,
+the likeliest way the win bet loses, whether poor form came against stronger teams, and whether missing regulars matter.
+It never says bet or skip. The steps around it are in `Football/RESEARCH.md` in MD_Setup. Not covered: teams whose league ESPN lacks
 (Thailand, Malaysia, UAE, lower Turkish and Saudi divisions).
 
 ## Stakes and the tier ladder
