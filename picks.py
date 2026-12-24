@@ -1,7 +1,7 @@
 """AI_DAFA 3 daily picks: at most one bet per match, in plain words.
 
   python picks.py nightly                     forecast the saved matches, log the picks on paper, write PICKS.md
-  python picks.py show --bankroll 3100        print the picks again from the saved list (no odds requests)
+  python picks.py show [--bankroll 2000]      print the picks again from the saved list (no odds requests)
 
 No bet counts when Dafabet and Pinnacle disagree by more than paper.BOOK_GAP: one of the two prices is probably old.
 BET   a win worth at least its price by the forecast (100%). Other bet types, and leagues outside the ten the
@@ -187,7 +187,7 @@ def half_time(r):
     low = lambda a, b: math.ceil(100 * (1 + HALF_TIME_EV) * (1 + math.exp(-a - b * x)) - 1e-9) / 100
     return r["home"] if home >= away else r["away"], {s: {k: low(*w) for k, w in bet.items()} for s, bet in HALF_TIME.items()}
 
-def card(slate, at, bankroll=3100, main=LEVELS[0][1], small=LEVELS[0][2]):
+def card(slate, at, bankroll=paper.EXAMPLE_BANKROLL, main=LEVELS[0][1], small=LEVELS[0][2]):
     """[(grade, bet, row, stake share)], bets first, then by chance."""
     rows = [(*choose(r), r) for r in slate if paper.iso(r["kickoff_utc"]) > at]
     order = {"BET": 0, "LEAN": 1, "SKIP": 2}
@@ -602,9 +602,9 @@ def show(bankroll):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["nightly", "show"])
-    ap.add_argument("--bankroll", type=float, default=3100)
+    ap.add_argument("--bankroll", type=float, default=0, help="0 for the saved amount")
     a = ap.parse_args()
-    {"nightly": nightly, "show": show}[a.command](a.bankroll)
+    {"nightly": nightly, "show": show}[a.command](paper.bankroll(a.bankroll))
 
 if __name__ == "__main__":
     main()

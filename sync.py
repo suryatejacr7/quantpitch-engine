@@ -77,12 +77,13 @@ def data(folder):
     try:
         for name in names:
             (folder / name).write_bytes(_ledger(f"contents/{name}", "application/vnd.github.raw+json"))
-        (folder / "calls.csv").unlink(missing_ok=True)
-        try:                            # the scoreboard; the picks work without it
-            (folder / "calls.csv").write_bytes(_ledger("contents/calls.csv", "application/vnd.github.raw+json"))
-        except urllib.error.HTTPError as err:
-            if err.code != 404:
-                raise
+        for name in ("calls.csv", "bankroll.txt"):      # the scoreboard and the bankroll; the picks work without them
+            (folder / name).unlink(missing_ok=True)
+            try:
+                (folder / name).write_bytes(_ledger(f"contents/{name}", "application/vnd.github.raw+json"))
+            except urllib.error.HTTPError as err:
+                if err.code != 404:
+                    raise
         saved = json.loads(_ledger("commits?path=slate.csv&per_page=1"))[0]["commit"]["committer"]["date"]
     except urllib.error.HTTPError as err:
         why = "GITHUB_PAT is expired or can't read quantpitch-ledger" if err.code in (401, 403, 404) else "try again"

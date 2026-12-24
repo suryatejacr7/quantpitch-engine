@@ -4,7 +4,7 @@ Research tool. It places no bets. Only the daily picks suggest stakes.
 
 ## Daily picks (AI_DAFA 3)
     python picks.py nightly                  # after `signals`: forecast, paper log, PICKS.md, phone message
-    python picks.py show --bankroll 3100     # the same picks again, no odds requests
+    python picks.py show                     # the same picks again, no odds requests
     python forecast.py test                  # season-by-season test, writes forecast_report.json
     python forecast.py train                 # relearn from cache/, writes forecast.json
 
@@ -76,7 +76,7 @@ weather). It gives no advice. The steps around it are in `Football/RESEARCH.md` 
 (Thailand, Malaysia, UAE, lower Turkish and Saudi divisions).
 
 ## Stakes and the tier ladder
-Stakes are a share of the current bankroll: main (wins at 60%+ in the ten tested leagues) / small (all other bets).
+The bankroll is read from `bankroll.txt` in the private ledger, or typed with `--bankroll`. Stakes are a share of it: main (wins at 60%+ in the ten tested leagues) / small (all other bets).
 Level 1: 3% / 1.5%. Level 2: 4% / 2% after 50 finished picks. Level 3: 5% / 2.5% after 100. Level 4: 7% / 3.5% after 200.
 Every level above 1 also needs a profit and an average closing-line value above zero (at least 25 closing prices), checked daily,
 so it goes down by itself too. At most 12% a day; 2% / 1% below ₹1,800; never below ₹1,200.
