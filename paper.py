@@ -47,7 +47,7 @@ BOOK_GAP = 0.08         # Dafabet and Pinnacle further apart: 2 in 10,000 past p
 MIN_MODEL_W = 0.01      # below this the "model" track is only the market again, so it is not logged
 DAILY_CAP_UNITS = 10    # per bet type; flat 1 unit per signal
 SETTLE_WAIT_HOURS = 2   # wait 2h after kickoff before querying live score APIs
-DEFAULT_BANKROLL = float(os.environ.get("BANKROLL") or 3400.0)
+EXAMPLE_BANKROLL = 2000.0     # only when no amount is saved; the real one stays out of this public code
 SETTLED = ("won", "half won", "push", "half lost", "lost")
 NOT_BETTABLE = ("pinnacle", "betfair_ex", "matchbook", "smarkets")
 TARGET_EV = 0.03        # printed minimum price
@@ -646,13 +646,23 @@ def print_comebacks(slate):
         note = "" if r["league"] in LIVE_LEAGUES else "  [no live alert for this competition, follow the score yourself]"
         print(f"{iso(r['kickoff_utc']).astimezone(IST):%d %b %H:%M} {r['league']} {p}{note}")
 
+def bankroll(typed=0):
+    """The typed amount, or the one in bankroll.txt next to the ledger (private) when nothing is typed."""
+    if typed:
+        return float(typed)
+    try:
+        return float((DATA_DIR / "bankroll.txt").read_text().replace(",", ""))
+    except (OSError, ValueError):
+        print(f"[!] No bankroll saved in bankroll.txt, so the stakes are for an example of ₹{EXAMPLE_BANKROLL:,.0f}.")
+        return EXAMPLE_BANKROLL
+
 def today(args):
     """Today's picks match by match, then the full upcoming match board (sorted by Win %)."""
     import picks        # picks.py reads this module
     cur = now()
     slate = [r for r in read_slate() if iso(r["kickoff_utc"]) > cur]
     if slate:
-        picks.print_advice(slate, cur, float(getattr(args, "bankroll", DEFAULT_BANKROLL)))
+        picks.print_advice(slate, cur, bankroll(getattr(args, "bankroll", 0)))
         print_comebacks(slate)
         slate.sort(key=lambda r: -float(r["lean_p"] or 0))
         print(f"\n=== FULL MATCH BOARD ({len(slate)} Upcoming Fixtures — Sorted by Win %, No EV Filter) ===")
@@ -1030,7 +1040,7 @@ def main():
     ap.add_argument("--extra", action="store_true", help="signals: every league, including JPN AUS KSA and the domestic cups")
     ap.add_argument("--min-odds", type=float, default=MIN_ODDS, help="signals: minimum odds to log")
     ap.add_argument("--max-odds", type=float, default=MAX_ODDS, help="signals: maximum odds to log")
-    ap.add_argument("--bankroll", type=float, default=DEFAULT_BANKROLL, help="today: bankroll in INR")
+    ap.add_argument("--bankroll", type=float, default=0, help="today: bankroll in INR, 0 for the saved amount")
     ap.add_argument("--minutes", type=int, default=45, help="close: kickoff window")
     ap.add_argument("--clean", action="store_true", help="today/report: hide paper-trading ledger")
     ap.add_argument("--id", type=int, help="log-live: alert number")

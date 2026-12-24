@@ -17,8 +17,8 @@ def ready(**x):
 
 
 def test_words_match_the_grade_in_todays_picks():
-    grade, text = picks.advice(ready(odds_h="2.04"), 0.015, 3100)
-    assert grade == picks.choose(ready(odds_h="2.04"))[0] == "BET" and "Arsenal to win, not below 2.00" in text and "₹50" in text
+    grade, text = picks.advice(ready(odds_h="2.04"), 0.015, 2000)
+    assert grade == picks.choose(ready(odds_h="2.04"))[0] == "BET" and "Arsenal to win, not below 2.00" in text and "₹30" in text
     grade, text = picks.advice(ready(odds_h="1.98"))
     assert (grade, text) == ("SKIP", "the price is slightly short.")
     assert picks.advice(ready(odds_h="1.80")) == ("SKIP", "no bet at a good enough price.")

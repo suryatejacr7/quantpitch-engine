@@ -69,9 +69,9 @@ def test_untested_leagues_need_the_wider_margin_and_get_the_small_stake():
     assert picks.choose(row(league="THA", odds_h="1.55"))[0] == "LEAN"
     grade, o, r, share = picks.card([row(league="THA", odds_h="1.60")], paper.now())[0]
     assert (grade, o["low"], share) == ("BET", 1.57, picks.LEVELS[0][2])
-    assert "don't cover this competition" in picks.stake_reason(r, o, share, 3100)
-    assert picks.stake_reason(row(), {"bet": "Win", "p": 0.65}, 0.03, 3100).startswith("full size")
-    assert "₹2,290 of ₹3,100" in picks.stake_reason(row(), {"bet": "Win", "p": 0.65}, 0.03, 3100)
+    assert "don't cover this competition" in picks.stake_reason(r, o, share, 2000)
+    assert picks.stake_reason(row(), {"bet": "Win", "p": 0.65}, 0.03, 2000).startswith("full size")
+    assert "₹1,470 of ₹2,000" in picks.stake_reason(row(), {"bet": "Win", "p": 0.65}, 0.03, 2000)
 
 
 def test_goals_only_when_no_other_type_fits():
@@ -105,19 +105,19 @@ def test_nightly_logs_once_writes_the_page_and_settles(tmp_path, monkeypatch, ca
     monkeypatch.setattr(picks.football, "Model", Football)
     paper.write_slate([row(), row(home="Porto", away="Braga", odds_h="1.52", event_id="id2"),
                        row(league="TKC", home="A", away="B", odds_h="1.52", event_id="id3")])
-    picks.nightly(3100), picks.nightly(3100)
+    picks.nightly(2000), picks.nightly(2000)
     ledger = paper.read_ledger()
     assert [(r["track"], r["home"]) for r in ledger] == [
         ("pick", "Arsenal"), ("lean", "Porto"), ("likely", "Arsenal"), ("likely", "Porto")]     # paid scores only for bets
     page = (tmp_path / "PICKS.md").read_text(encoding="utf-8")
-    assert "Arsenal to win" in page and "₹90" in page and "level 1 of 4" in page and "| Bets | 0 | 0 | - | - | - | 1 |" in page
+    assert "Arsenal to win" in page and "₹60" in page and "level 1 of 4" in page and "| Bets | 0 | 0 | - | - | - | 1 |" in page
     assert paper.read_slate()[0]["f_h"] and paper.read_slate()[0]["event_id"] == "id1"
     paper.settle_row(ledger[0], pd.Series({"hg": 2, "ag": 0, "ch": 1.5, "cd": 4.2, "ca": 7.0}))
     assert ledger[0]["status"] == "won" and ledger[0]["clv"]
     capsys.readouterr()
-    paper.today(type("A", (), {"bankroll": 3100})())
+    paper.today(type("A", (), {"bankroll": 2000})())
     out = capsys.readouterr().out           # cell 3 shows the same bet, price and stake
-    assert "(1 BET | 2 LIKELY | 0 LIVE | 0 SKIP)" in out and "Arsenal to win, not below 1.5" in out and "Suggested stake ₹90" in out
+    assert "(1 BET | 2 LIKELY | 0 LIVE | 0 SKIP)" in out and "Arsenal to win, not below 1.5" in out and "Suggested stake ₹60" in out
     assert "Kelly" not in out
 
 
@@ -126,7 +126,7 @@ def done(n, pnl=0.5, clv=0.01):
 
 
 def test_stakes_go_up_only_with_profit_and_closing_price():
-    level = lambda ledger, bankroll=3100: picks.stakes(ledger, bankroll)[:3]
+    level = lambda ledger, bankroll=2000: picks.stakes(ledger, bankroll)[:3]
     assert level([]) == level(done(49)) == (1, 0.03, 0.015)
     assert level(done(50)) == (2, 0.04, 0.02) and level(done(100))[0] == 3 and level(done(200)) == (4, 0.07, 0.035)
     assert level(done(200, pnl=-0.1))[0] == level(done(200, clv=-0.01))[0] == level(done(200, clv=""))[0] == 1
@@ -137,7 +137,7 @@ def test_daily_cap_and_floor():
     day = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT10:00:00+00:00")
     slate = [row(home=f"T{i}", kickoff_utc=day) for i in range(4)]
     shares = lambda bankroll, main: [x[3] for x in picks.card(slate, paper.now(), bankroll, main, main / 2)]
-    assert shares(3100, 0.07) == pytest.approx([0.07, 0.05, 0, 0])
+    assert shares(2000, 0.07) == pytest.approx([0.07, 0.05, 0, 0])
     assert sum(shares(1220, 0.02)) * 1220 <= 20 + 1e-6
     assert shares(1200, 0.02) == shares(900, 0.02) == [0] * 4
 
@@ -183,7 +183,7 @@ def test_tickets_have_three_legs_at_most_and_one_block_for_each_group():
     assert "pays 2.27, ₹50 returns about ₹113. Wins about 42 times in 100" in mid
     assert mid.index("Single, leg 1 (our pick)") < mid.index("Double, legs 1 + 2 (extra, the only one today)") < mid.index("Treble, all three (fun money only)")
     assert "T3" not in page and "none, the bankroll is at its floor" in "\n".join(picks.tickets_text(found, lambda r: "", 0))
-    everything = picks.text(picks.card(slate, paper.now()), 3100, [], paper.now(), found)
+    everything = picks.text(picks.card(slate, paper.now()), 2000, [], paper.now(), found)
     assert everything.index("## Tickets to place") < everything.index("## Bets where") and "Bet at" not in everything
     assert everything.count("**Also in a ticket above:**") == 1 and "### 1. T4 to win" in everything
     message = picks.phone(picks.card(slate, paper.now()), found)
@@ -228,7 +228,7 @@ def test_a_broken_football_model_does_not_stop_the_picks(monkeypatch, tmp_path):
         raise OSError("no connection")
     monkeypatch.setattr(picks.football, "Model", broken)
     paper.write_slate([row()])
-    picks.nightly(3100)
+    picks.nightly(2000)
     assert "## Tickets to place" in (tmp_path / "PICKS.md").read_text(encoding="utf-8")
 
 
@@ -240,7 +240,7 @@ def test_favourites_under_1_17_wait_on_the_live_list():
     assert p["team"] == "Arsenal" and picks.LEG_PRICE <= p["safe"] < p["behind"] and 1.17 < p["level"] < p["half"] < p["behind"]
     away = {**row(odds_h="15", odds_d="7.5", odds_a="1.16"), **{a: strong[b] for a, b in (("p_h", "p_a"), ("p_d", "p_d"), ("p_a", "p_h"))}}
     assert picks.live_prices(away)["team"] == "Leeds" and picks.live_prices(row(odds_h="1.17", **strong)) is None
-    page = picks.text(picks.card([r], paper.now()), 3100, [], paper.now())
+    page = picks.text(picks.card([r], paper.now()), 2000, [], paper.now())
     assert "Keep for live: favourites under 1.17 (1)" in page and "Leave these" not in page and "watch at half-time" not in page
     assert picks.advice(r)[0] == "LIVE"
 
@@ -277,10 +277,16 @@ def test_no_bet_when_the_two_bookmakers_disagree_strongly():
                                     more='{"book":{"ou":{"3.75":[%s,%s]}},"fair":{"ou":{"3.75":[0.6355,0.3645]}}}' % (over, under))
     grade, o = picks.choose(goals(1.76, 2.07))
     assert grade == "SKIP" and o["name"] == "Over 3.75 goals" and 0.09 < o["gap"] < 0.10
-    page = picks.text([(grade, o, goals(1.76, 2.07), 0)], 3100, [], paper.now())
+    page = picks.text([(grade, o, goals(1.76, 2.07), 0)], 2000, [], paper.now())
     assert "Keep for live" in page and "disagree on another bet" in page
     assert "disagree by 9 points" in picks.why_not(o)
     assert picks.choose(goals(1.70, 2.25))[0] == "BET"          # about 5 points apart
     assert picks.likely([goals(1.76, 2.07)], paper.now()) == []
     assert picks.choose(row(odds_h="2.10", odds_d="3.4", odds_a="3.5"))[0] == "SKIP"
     assert picks.choose(row())[1]["gap"] < 0.05
+
+def test_the_bankroll_comes_from_the_private_ledger(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(paper, "DATA_DIR", tmp_path)
+    assert paper.bankroll() == paper.EXAMPLE_BANKROLL and "No bankroll saved" in capsys.readouterr().out
+    (tmp_path / "bankroll.txt").write_text("4,250\n")
+    assert paper.bankroll() == 4250 and paper.bankroll(500) == 500 and not capsys.readouterr().out
