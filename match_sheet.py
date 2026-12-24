@@ -8,7 +8,8 @@
 Every layer prints what was found, or NOT FOUND and where to look, so a gap can't hide. The list at the end is what ESPN doesn't
 have and has to be looked up by hand. Cups ESPN lacks still work when both clubs play in a covered league, but matches in those
 cups are then missing from form and rest.
-It collects facts only and never says bet or skip: see Football/ARCHITECTURE.md in MD_Setup.
+The case at the end turns the facts into reasons (case.py), for the likelier winner or the team given with --back home or --back away.
+It never says bet or skip: see Football/ARCHITECTURE.md in MD_Setup.
 """
 import argparse
 from collections import Counter
@@ -18,6 +19,7 @@ from statistics import mean
 
 import requests
 
+import case
 import football
 from core import LIVE_LEAGUES
 from live_train import before_kickoff, odds_rows
@@ -294,10 +296,10 @@ def meetings(games, names):
     return out
 
 
-def football_lines(names, ids, game, summary):
+def football_lines(names, ids, game, summary, model):
     """The football model's chances, and a warning without prices when the bookmakers see the match very differently."""
     code = next((c for c, slug in LIVE_LEAGUES.items() if game and slug == game["slug"]), "")
-    p = football.Model().chances(*ids, code, bool(game and game["neutral"]))
+    p = model.chances(*ids, code, bool(game and game["neutral"]))
     if not p:
         return [f"**Football model:** {MISSING}, too few matches to rate these teams"]
     out = [f"**Football model (results and shots only):** {names[0]} {p[0]:.0%}, draw {p[1]:.0%}, {names[1]} {p[2]:.0%}. It can't see injuries, rotation or need"]
@@ -351,6 +353,7 @@ def main():
     ap.add_argument("away")
     ap.add_argument("--league", help="comma list of codes, e.g. KSA")
     ap.add_argument("--price", action="store_true", help="show how the price moved (Stage 2)")
+    ap.add_argument("--back", choices=("home", "away"), help="the team to make the case for (default: the likelier winner)")
     ap.add_argument("--live", action="store_true", help="short version for a match in play")
     args = ap.parse_args()
     codes = args.league.upper().split(",") if args.league else [c for c in LIVE_LEAGUES if c not in WOMEN]
@@ -376,7 +379,8 @@ def main():
           if game else f"Match itself: {MISSING} on ESPN, so line-ups and kickoff by hand. Team facts below are up to now, so check rest days yourself.")
     print(f"Read {now().astimezone(IST):%d %b %H:%M} IST from ESPN. Scores of cup ties include extra time. "
           "Cups ESPN lacks (Greek, Turkish and Emperor Cup, Saudi Super Cup) are missing from form, rest and meetings.\n")
-    print("- " + "\n- ".join(football_lines(names, ids, game, summary)) + "\n")
+    model, orders, missing, cup = football.Model(), [], [], []
+    print("- " + "\n- ".join(football_lines(names, ids, game, summary, model)) + "\n")
     for team, i, (past, coming) in zip(names, ids, plans):
         past = [g for g in past if g["at"] < at]
         league = Counter(g["slug"] for g in past if g["slug"] in {LIVE_LEAGUES[c] for c in LIVE_LEAGUES}).most_common(1)
@@ -386,6 +390,7 @@ def main():
         recent = past[:RECENT]
         details = many(lambda g: get(f"{g['slug']}/summary", event=g["id"]), recent)
         pairs = [x for x in (stats_of(d, i) for d in details) if x[0]]
+        orders.append([x for g, d in zip(recent, details) if (x := case.goal_order(d, i, g["gf"], g["ga"])) is not None])
         lineups = [x for x in (starters(d, i)[0] for d in details) if x]
         if game and game["slug"] == slug and leaders(summary, i).get("goals"):
             base = summary
@@ -404,9 +409,20 @@ def main():
         print(f"- **Style:** {style(pairs)}")
         print(f"- **Rest and load:** {rest(past, coming, at)}")
         xi, bench, shape = starters(summary, i)
-        players = key_players(xi, bench, regulars(lineups), leaders(base, i), len(lineups))
+        usual = regulars(lineups)
+        missing.append(len(set(usual) - set(xi)) if xi and usual else None)
+        cup.append(bool(game and slug and game["slug"] != slug))
+        players = key_players(xi, bench, usual, leaders(base, i), len(lineups))
         print(f"- **Key players{f' ({shape})' if shape else ''}:** " + "\n  - ".join(players) + "\n")
     print("## Both\n- " + "\n- ".join(meetings(old_meetings(h, a, [g for g in plans[0][0] if g["at"] < at]), names)))
+    p = model.chances(*ids, neutral=bool(game and game["neutral"]))
+    k = {"home": 0, "away": 1}.get(args.back, 1 if p and p[2] > p[0] else 0)
+    if args.back or p:
+        before = [[g for g in past if g["at"] < at] for past, _ in plans]
+        rating = {t: x["elo"] for t, x in model.ratings.team.items()}
+        print(f"\n## The case for {names[k]}\n- " + "\n- ".join(case.lines(names[k], names[1 - k], before[k], before[1 - k], rating, ids[1 - k], orders[k], missing[k], cup[k])))
+    else:
+        print("\n## The case\nThe football model can't pick a stronger team. Run again with --back home or --back away.")
     if args.price:
         print(f"- **Price movement:** {price_move(summary, names)}")
     print("\n## Look up by hand (write NOT FOUND if it can't be found)")
