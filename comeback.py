@@ -16,10 +16,11 @@ LAST_MINUTE = 70        # later than this a comeback is rare
 TARGET_EV = 0.03
 FAV_FACTOR, OPP_FACTOR = 1.07, 0.92     # a favourite scores more than its pre-match rate once behind
 KEY = "FAV_BEHIND"
-# Favourites of 62% or more, first time one goal behind, up to minute 70: 1,926 matches from July 2023 to December 2026,
-# 1,194 of them with the rule. The price during the match already knows this, so the lowest prices below still decide.
-RULE = "Your comeback rule fits: still likelier to win than the other team. Such teams won 53 in 100 and avoided defeat in 77.\n"
-NO_RULE = "Your comeback rule does not fit: no longer the likelier winner. Such teams won 26 in 100 and avoided defeat in 56.\n"
+# Favourites of 62% or more, first time one goal behind, up to minute 70, July 2023 to December 2026. Rule fits: 1,421 matches, won 53%,
+# avoided defeat in 76% (48% and 73% since July 2025). Does not fit: 890, 27% and 56%. The price during the match already knows this,
+# so the lowest prices below still decide.
+RULE = "Your comeback rule fits: still likelier to win than the other team. Such teams won about 50 in 100 and avoided defeat in about 75.\n"
+NO_RULE = "Your comeback rule does not fit: no longer the likelier winner. Such teams won 27 in 100 and avoided defeat in 56.\n"
 _N = np.arange(11)
 
 def _poisson(rate):

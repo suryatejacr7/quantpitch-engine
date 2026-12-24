@@ -1,0 +1,29 @@
+name: keep-notebook
+# Saving AI_DAFA.ipynb from Colab writes an old copy, with everything it printed, over the newest one (23 and 24 Dec 2026).
+# This puts the newest copy back within a minute. Changes that arrive through a pull request are left alone.
+on:
+  push:
+    branches: [main]
+    paths: [AI_DAFA.ipynb]
+
+permissions:
+  contents: write
+
+jobs:
+  restore:
+    if: startsWith(github.event.head_commit.message, 'Created using Colab')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - run: |
+          good=$(git log -1 --format=%H --invert-grep --grep='^Created using Colab' -- AI_DAFA.ipynb)
+          git checkout "$good" -- AI_DAFA.ipynb
+          git diff --cached --quiet && exit 0
+          git config user.name "notebook-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "Put the newest notebook back after a save from Colab"
+          git push -q

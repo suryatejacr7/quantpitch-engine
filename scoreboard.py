@@ -26,6 +26,7 @@ FIELDS = ["made_ist", "who", "league", "kickoff_ist", "home", "away", "bet", "mi
 WHO = ("surya", "claude", "model")
 ENOUGH = 100                            # finished calls before a comparison says anything
 TAG_ENOUGH = 30
+GUT_FROM, GUT_PULL, GUT_MOST = 30, 100, 0.05     # Surya's record counts from 30 calls, half of it at 100, and moves a chance 5 points at most
 OVER = timedelta(hours=2, minutes=30)   # after kickoff
 TIME = "%Y-%m-%d %H:%M"
 
@@ -140,6 +141,23 @@ def tally(rows):
     return len(done), won, lost, 100 * sum(paid) / len(paid) if paid else None, len(paid)
 
 
+def gut(rows):
+    """(points to add to our chance when Surya backs a bet, finished calls, won, expected). Learned from Surya's calls that carry our chance.
+
+    0 until GUT_FROM calls have finished. After that it is how far they beat our chances, pulled towards 0 while there are few."""
+    done = [r for r in rows if r["who"] == "surya" and r["chance"] and r["result"] not in ("", "returned")]
+    won, expected = sum("won" in r["result"] for r in done), sum(float(r["chance"]) for r in done)
+    lift = (won - expected) / (len(done) + GUT_PULL) if len(done) >= GUT_FROM else 0.0
+    return max(-GUT_MOST, min(GUT_MOST, lift)), len(done), won, expected
+
+
+def gut_line(rows):
+    lift, n, won, expected = gut(rows)
+    if n < GUT_FROM:
+        return f"Surya's instinct has {n} of {GUT_FROM} finished calls it needs before it moves our numbers."
+    return f"Surya's instinct: {won} of {n} calls won where we expected {expected:.0f}, so a bet Surya backs now counts {100 * lift:+.1f} points."
+
+
 def line(name, rows):
     n, won, lost, profit, paid = tally(rows)
     rate = f"{won / (won + lost):.0%}" if won + lost else "-"
@@ -168,7 +186,7 @@ def report(rows):
     if tags:
         out += ["", "Surya's reasons, and how calls with each one did:", "", *head]
         out += [line(t, x) for t, x in sorted(tags.items(), key=lambda x: -len(x[1]))]
-    return out + ["", f"Too early to judge anyone under {ENOUGH} finished calls each, or a reason under {TAG_ENOUGH}. Safer bet types win more often, "
+    return out + ["", gut_line(rows), "", f"Too early to judge anyone under {ENOUGH} finished calls each, or a reason under {TAG_ENOUGH}. Safer bet types win more often, "
                       "so read the win rate together with the profit."]
 
 
