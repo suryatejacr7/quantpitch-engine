@@ -290,3 +290,32 @@ def test_the_bankroll_comes_from_the_private_ledger(tmp_path, monkeypatch, capsy
     assert paper.bankroll() == paper.EXAMPLE_BANKROLL and "No bankroll saved" in capsys.readouterr().out
     (tmp_path / "bankroll.txt").write_text("4,250\n")
     assert paper.bankroll() == 4250 and paper.bankroll(500) == 500 and not capsys.readouterr().out
+
+
+def handicap_row(ah, **book):
+    """Lamphun v Ratchaburi as Dafabet showed it on 24 Dec 2026."""
+    fair = {"p_h": "0.27", "p_d": "0.25", "p_a": "0.48", "f_h": "0.27", "f_d": "0.25", "f_a": "0.48"}
+    return row(**fair, odds_h="3.5", odds_d="3.75", odds_a="1.93", more=__import__("json").dumps({"book": {"dc": [1.73, 1.25, 1.27], "ah": ah, **book}}))
+
+
+def test_the_same_bet_as_a_handicap_is_used_when_it_pays_more():
+    r = handicap_row({"0.5": [1.93, 1.92]})
+    by = {(o["market"], o["selection"]): o for o in picks.options(r)}
+    home = by["dc", "1X"]
+    assert (home["price"], home["slip"], home["usual"]) == (1.93, "+0.5", 1.73)
+    assert "Asian Handicap +0.5 on Arsenal" in picks._checks(r, home) and "1.93 instead of 1.73 as Double Chance" in picks._checks(r, home)
+    assert by["1x2", "A"]["price"] == 1.93 and "slip" not in by["1x2", "A"]        # -0.5 pays 1.92, less than the win
+    assert by["dc", "X2"]["price"] == 1.27 and "slip" not in by["dc", "X2"]
+
+
+def test_each_side_reads_its_own_handicap_line():
+    r = handicap_row({"-0.5": [3.6, 1.32], "0": [2.7, 1.5], "0.5": [1.9, 1.99]}, dnb=[2.65, 1.47])
+    got = {(o["market"], o["selection"]): (o["price"], o.get("slip")) for o in picks.options(r)}
+    assert got["1x2", "H"] == (3.6, "-0.5") and got["dc", "X2"] == (1.32, "+0.5")
+    assert got["dnb", "H"] == (2.7, "0") and got["dnb", "A"] == (1.5, "0")
+    assert got["dc", "1X"] == (1.9, "+0.5") and got["1x2", "A"] == (1.99, "-0.5")
+
+
+def test_a_handicap_price_that_does_not_fit_the_match_is_ignored():
+    wrong = {(o["market"], o["selection"]): o for o in picks.options(handicap_row({"0.5": [2.6, 1.5]}))}
+    assert wrong["dc", "1X"]["price"] == 1.73 and wrong["1x2", "A"]["price"] == 1.93

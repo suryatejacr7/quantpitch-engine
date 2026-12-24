@@ -24,7 +24,10 @@ DNB, BTTS, DOUBLE = "10214", "104", "101902"
 OUTCOMES |= {DNB: ("10214", "10215"), BTTS: ("104", "105"), DOUBLE: ("101902", "101903", "101904")}
 LINES = {"108": 1.5, "10166": 1.75, "10168": 2.0, "10170": 2.25, OVER_UNDER: 2.5, "10172": 2.75, "10174": 3.0,
          "10176": 3.25, "1012": 3.5, "10178": 3.75, "10180": 4.0, "10182": 4.25, "1014": 4.5}
-OUTCOMES |= {m: (m, str(int(m) + 1)) for m in LINES}
+# Asian Handicap from the home side (oddspapi.io/blog/asian-handicap-api-cross-book-odds lists -0.5 and 0; +0.5 follows from its even
+# steps). paper.options() ignores a line whose price doesn't fit the match, so a wrong id can't reach a pick.
+HANDICAPS = {"1068": -0.5, "1072": 0.0, "1076": 0.5}
+OUTCOMES |= {m: (m, str(int(m) + 1)) for m in (*LINES, *HANDICAPS)}
 
 def enabled():
     return bool(os.environ.get(KEY_NAME))
@@ -98,6 +101,9 @@ def _bookmaker(name, book, home, away):
                           (DOUBLE, "double_chance", ("1X", "12", "X2"))):
         if p := _prices(book, m):
             markets.append({"key": key, "outcomes": [{"name": n, "price": x} for n, x in zip(names, p)]})
+    for m, line in HANDICAPS.items():
+        if p := _prices(book, m):
+            markets.append({"key": "spreads", "line": line, "outcomes": [{"name": n, "price": x} for n, x in zip((home, away), p)]})
     return {"key": name, "markets": markets} if markets else None
 
 def board(codes, start, hours):

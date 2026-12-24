@@ -373,8 +373,16 @@ def tickets_text(found, title, stake):
     return lines + ["If a price is below **fine down to**, leave that leg out. If a Draw No Bet leg ends in a draw, it drops out and the other legs still count. In past seasons singles like these won 78 times in 100, doubles 60 and trebles 44, "
                     "and each lost a little on average: about ₹3, ₹3 and ₹7 per ₹100. So nothing here is sure, and no profit is proven.", ""]
 
+def place_as(r, o):
+    """How to place a bet that pays more as an Asian Handicap, or ""."""
+    if not o.get("slip"):
+        return ""
+    team = r["home"] if o["selection"] in ("H", "1X") else r["away"]
+    usual = f" instead of {o['usual']:.2f} as {o['bet']}" if o["usual"] else ""
+    return f"Place it as Asian Handicap {o['slip']} on {team}: the same bet, but it pays {o['price']:.2f}{usual}. Before kickoff only."
+
 def _checks(r, o):
-    notes = []
+    notes = [x for x in [place_as(r, o)] if x]
     if o["bet"] == "Draw No Bet":
         notes.append("A draw returns the stake.")
     elif o["bet"] == "Goals" and (line := paper.goal_line(o["market"])) % 1 != 0.5:
@@ -404,7 +412,8 @@ def advice(r, share=None, bankroll=0):
     grade, o = choose(r)
     if grade != "BET":
         if o := leg(r):
-            return "LIKELY", f"{o['name']} at {o['price']:.2f}, we make it {o['p']:.0%}. Good enough for a ticket: Today's picks shows which ones to place."
+            return "LIKELY", f"{o['name']} at {o['price']:.2f}, we make it {o['p']:.0%}. Good enough for a ticket: Today's picks shows which ones to place."\
+                + (f" {x}" if (x := place_as(r, o)) else "")
         if p := live_prices(r):
             return "LIVE", (f"{p['team']} at {p['now']:.2f} is too short before kickoff. Live, take the win at 0-0 from {p['level']:.2f} at {LIVE_MINUTE}' or {p['half']:.2f} "
                             f"at half-time, or win or draw from {p['safe']:.2f} if they are 0-1 down at {LIVE_MINUTE}'.")
@@ -424,7 +433,7 @@ def lowest_prices(r):
             continue
         many = bet == "Goals" and any(o["price"] for o in side)     # many lines: the one nearest its lowest price
         o = max(side, key=lambda o: o["price"] / o["low"] if many else o["p"])
-        saved = f"now {o['price']:.2f}" if o["price"] else "no price saved"
+        saved = f"now {o['price']:.2f}{' as Asian Handicap ' + o['slip'] if o.get('slip') else ''}" if o["price"] else "no price saved"
         out.append(f"{o['name']} {o['low']:.2f} ({saved}{'' if o['tested'] else ', our estimate'})")
     return " | ".join(out)
 

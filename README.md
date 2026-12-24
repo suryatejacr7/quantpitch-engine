@@ -246,6 +246,8 @@ Set `ODDS_API_KEY_2` to an OddsPapi key (oddspapi.io, free: 250 pre-match reques
 - covers leagues with afternoon and evening kickoffs in India: `THA`, `MYS`, `UAE`, `AUSW` (A-League Women), `IND` (ISL),
   `IND2` (I-League), `ACL`, `ACL2` and `ASC` (AFC Champions League Elite and Two, Asian Cup). Iran and Vietnam were
   left out because Pinnacle had no prices for them, so there is nothing to compare Dafabet with;
+- also saves Dafabet's Asian Handicap -0.5, 0 and +0.5 from the same answers. They are the same bets as the win, Draw No Bet and
+  Double Chance, so the picks use whichever pays more and say how to place it;
 - asks The Odds API only for leagues OddsPapi could not price.
 
 One run costs 1 request, plus 2 per 5 leagues playing. It stops by itself before the monthly limit.
