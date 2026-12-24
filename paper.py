@@ -360,7 +360,7 @@ def parse_event(ev_):
     return out
 
 def parse_more(event):
-    """Draw No Bet, Double Chance, BTTS and every goal line, for the slate's "more" column.
+    """Draw No Bet, Double Chance, BTTS, every goal line and three handicap lines, for the slate's "more" column.
 
     -> {"book": best bettable prices, "fair": Pinnacle's margin-free chances (BTTS and goal lines)}"""
     names = {"draw_no_bet": ("dnb", (event["home_team"], event["away_team"])), "btts": ("btts", ("Yes", "No")),
@@ -385,6 +385,9 @@ def parse_more(event):
                 key, wanted = names[m["key"]]
                 price = {o["name"]: o["price"] for o in m["outcomes"]}
                 take(bm, key, [price.get(n) for n in wanted], book)
+            elif m["key"] == "spreads" and "line" in m and bm["key"] != "pinnacle":      # "ah": {home side's line: [home, away]}
+                price = {o["name"]: o["price"] for o in m["outcomes"]}
+                take(bm, "ah", [price.get(event[k]) for k in ("home_team", "away_team")], book.setdefault("ah", {}), f"{m['line']:g}")
             elif m["key"] == "totals":
                 price = {(o["name"], o["point"]): o["price"] for o in m["outcomes"]}
                 for line in sorted({pt for _, pt in price}):
@@ -561,7 +564,7 @@ def gap(r, o):
         sharp = sum(sharp.get(k, 0) for k in wanted)
     else:
         line = f"{goal_line(o['market']):g}" if kind == "Goals" else ""
-        prices = {"Draw No Bet": book.get("dnb"), "BTTS": book.get("btts"), "Goals": next(
+        prices = {"Draw No Bet": book.get("dnb") or book.get("ah", {}).get("0"), "BTTS": book.get("btts"), "Goals": next(
             (v for k, v in book.get("ou", {}).items() if float(k) == float(line)), None) if line else None}[kind]
         if not prices and line == "2.5":
             prices = [float(r.get(k) or 0) for k in ("odds_o25", "odds_u25")]
@@ -571,10 +574,21 @@ def gap(r, o):
     own = dict(zip(keys, devig(prices)))
     return abs(sharp - sum(own[k] for k in wanted))
 
+# (market, selection) -> the same bet as an Asian Handicap: (home side's line in "ah", 0 home or 1 away, what the slip says)
+TWINS = {("1x2", "H"): ("-0.5", 0, "-0.5"), ("1x2", "A"): ("0.5", 1, "-0.5"), ("dnb", "H"): ("0", 0, "0"), ("dnb", "A"): ("0", 1, "0"),
+         ("dc", "1X"): ("0.5", 0, "+0.5"), ("dc", "X2"): ("-0.5", 1, "+0.5")}
+
+def handicap_twin(book, market, selection, p):
+    """(price, line on the slip) of the same bet as an Asian Handicap, or None. A price far from chance p is taken for a wrong line."""
+    line, side, slip = TWINS.get((market, selection), ("", 0, ""))
+    prices = book.get("ah", {}).get(line)
+    return (prices[side], slip) if prices and abs(1 / prices[side] - p) <= BOOK_GAP else None
+
 def options(r):
     """One slate row -> [dict] for the five bet types: bet, market and selection (as in the ledger), name,
     fair chance p (refunds left out), price, refund (share of the stake expected back),
-    low (lowest price worth taking), value (EV at the saved price) and tested (False for the BTTS estimate, which never makes a BET)."""
+    low (lowest price worth taking), value (EV at the saved price) and tested (False for the BTTS estimate, which never makes a BET).
+    When the same bet pays more as an Asian Handicap, price is that one, "slip" its line and "usual" the price under the normal name."""
     flags = r.get("flags") or ""
     num = lambda k: float(r[k]) if r.get(k) else 0.0
     more = json.loads(r.get("more") or "{}")
@@ -583,9 +597,12 @@ def options(r):
     def add(market, selection, p, price, refund=0.0, tested=True):
         if 0 < p < 1:
             low = math.ceil((1 + MIN_EV["line"] / (1 - refund)) / p * 100 - 1e-9) / 100
-            o = {"market": market, "selection": selection}
+            o, extra = {"market": market, "selection": selection}, {}
+            if (twin := handicap_twin(book, market, selection, p)) and twin[0] > (price or 0):
+                extra = {"slip": twin[1], "usual": price or 0.0}
+                price = twin[0]
             out.append({**o, "bet": bet_type(market), "name": bet_name({**r, **o}), "p": p, "price": price or 0.0, "refund": refund,
-                        "low": low, "tested": tested,
+                        "low": low, "tested": tested, **extra,
                         "value": (1 - refund) * ev(p, price) if price else None})
     has_1x2 = "no Pinnacle 1X2" not in flags and num("p_h") and num("p_a")
     has_ou = "no Pinnacle O2.5" not in flags and num("p_o25")

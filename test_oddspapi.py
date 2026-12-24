@@ -167,3 +167,12 @@ def test_every_league_has_a_tournament_id():
 def test_cup_missing_from_espn_is_not_looked_up_there(monkeypatch):
     monkeypatch.setattr(paper, "espn_events", lambda *a: pytest.fail("ESPN has no such league"))
     assert paper.espn_scoreboard_scores("SSC", NOW, NOW) == []
+
+
+def test_handicap_lines_come_from_the_same_requests_and_only_from_dafabet(api):
+    api.fixtures = [_fixture("id1", 1015, "Persija", "Persib")]
+    api.odds = {(1015, b): [_odds("id1", b, (3.5, 3.75, 1.93))] for b in oddspapi.BOOKS}
+    for b, plus in (("dafabet", (1.93, 1.92)), ("pinnacle", (1.99, 1.95))):
+        api.odds[(1015, b)][0]["bookmakerOdds"][b]["markets"]["1076"] = _market(("1076", "1077"), plus)
+    more = paper.parse_more(oddspapi.board(["IDN"], NOW, 24)[0]["IDN"][0])
+    assert more["book"] == {"ah": {"0.5": [1.93, 1.92]}} and len(api.calls) == 3
