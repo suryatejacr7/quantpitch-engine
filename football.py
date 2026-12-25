@@ -201,6 +201,19 @@ def _country(code):
     return ELSEWHERE.get(code) or LIVE_LEAGUES.get(code, "").split(".")[0]
 
 
+# Dafabet and Pinnacle names -> ESPN's name for the same club, where teams.json doesn't already join them.
+SAME = {norm(k): v for k, v in {
+    "Newcastle United Jets": "Newcastle Jets",
+    "Charleroi": "Royal Charleroi SC", "Genk": "Racing Genk", "Gent": "KAA Gent", "Leuven": "OH Leuven", "Royal Antwerp": "Antwerp",
+    "SK Beveren": "Waasland-Beveren", "SV Zulte-Waregem": "Zulte-Waregem", "Sint Truiden": "Sint-Truidense",
+    "Union Saint-Gilloise": "Union St.-Gilloise", "Westerlo": "KVC Westerlo",
+    "CD Castellón": "Castellón", "CD Mirandés": "Mirandés", "Zaragoza": "Real Zaragoza",
+    "Braunschweig": "TSV Eintracht Braunschweig", "Heidenheim": "1. FC Heidenheim 1846",
+    "Hiroshima Sanfrecce FC": "Sanfrecce Hiroshima", "JEF United Chiba": "JEF United Ichihara-Chiba",
+    "Kyoto Purple Sanga": "Kyoto Sanga", "Tokyo Verdy": "Tokyo Verdy 1969",
+    "Abha Club": "Abha", "Al-Faisaly KSA FC": "Al Faisaly", "Falkirk F.C.": "Falkirk", "Hearts": "Heart of Midlothian",
+}.items()}
+
 def _plain(name):
     """One spelling for a club: teams.json knows the bookmakers' and football-data's names."""
     return norm(_load_aliases().get(norm(name), name))
@@ -220,7 +233,7 @@ class Model:
     def find(self, name, code=""):
         """Team id for an exact or known name, or None. The league settles names that several clubs share, such as Al Ahli."""
         home = lambda t: self.ratings.where.get(t)          # the club's own league, None when ESPN only has it in cups
-        ids = [t for t in self.names.get(_plain(name), ()) if (home(t) in WOMEN) == (code in WOMEN)]
+        ids = [t for t in self.names.get(_plain(name), ()) or self.names.get(_plain(SAME.get(norm(name), name)), ()) if (home(t) in WOMEN) == (code in WOMEN)]
         land = _country(code)
         if land and land not in CONTINENTS:
             ids = [t for t in ids if _country(home(t)) in (land, "")]

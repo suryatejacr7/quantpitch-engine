@@ -107,3 +107,11 @@ def test_the_match_sheet_warns_without_showing_a_price(model):
     assert "WARNING:** the bookmakers rate Alpha much lower" in text and "2.5" not in text
     assert "no big disagreement" in "\n".join(match_sheet.football_lines(("Alpha", "Delta"), ("A", "D"), None, line(-900, 900, 1800), model))
     assert match_sheet.MISSING in "\n".join(match_sheet.football_lines(("Alpha", "X"), ("A", "x"), None, None, model))
+
+
+def test_bookmaker_names_find_the_same_club(model):
+    for t, name, code in (("j", "Newcastle Jets", "AUS"), ("jw", "Newcastle Jets", "AUSW"), ("g", "Racing Genk", "B1"), ("h", "Heart of Midlothian", "SC0")):
+        model.names[fb._plain(name)].append(t)
+        model.ratings.where[t] = code
+    assert model.find("Newcastle United Jets", "AUS") == "j" and model.find("Newcastle United Jets", "AUSW") == "jw"
+    assert model.find("Genk", "B1") == "g" and model.find("Hearts", "SC0") == "h" and model.find("Hearts", "E0") is None
