@@ -210,6 +210,22 @@ behind up to minute 70, `star_board.py` shows and sends the lowest live price wo
 win, and scoring again. It covers every match on the board that has a price from before kickoff, listed by us or not. `paper.py today` prints the
 same prices ahead of kickoff, also for cups ESPN does not carry (Turkish Cup, Emperor Cup, Saudi Super Cup).
 
+### Smaller leagues (`small_board.py`)
+    python small_board.py --check                # is the key working, matches today, requests left
+
+ESPN has no live scores for the UAE, Algeria, Vietnam, Egypt and similar. `star_board.py --watch` also follows those and sends two alerts:
+FAVOURITE BEHIND (as above) and BOTH TO SCORE (one team has scored, the other still does with a chance of 70% or more, up to minute 75).
+The live board and its star rules are unchanged. Alerts and results are kept in `small_alerts.csv`.
+
+- UAE Pro League and Division 1: the UAE FA's own site, free, every scan. It gives no minute, so the clock is worked out from the kickoff.
+- About 30 other countries: API-Football's free plan, 100 requests a day, one account only (their terms). Save the key as the Colab secret
+  `FOOTBALL_API_KEY`. The requests are spread over the hours with matches, so a score can be 5 to 15 minutes old. At most 30 of them look up prices.
+- Team strength: the nightly price list, else API-Football's prices from before kickoff, else (UAE) this season's results.
+
+Tested at half time on 175 UAE league matches of this season (top three divisions), with strength from earlier results only. One team ahead 1-0:
+both scored in 68%, said 64% (62 matches). A 50%+ favourite one behind: scored again in all 16, avoided defeat in 13 (said 55%), won 5.
+The BOTH TO SCORE alert alone came in 3 of 6 times. Small samples from one country and no prices, so **profit is not tested**.
+
 ## Reading the output
 - **Min odds (+3% EV)**: 3% above the value implied by Pinnacle's margin-free price. It is a price
   threshold, not proof of an edge. DNB and 1X/X2 are thresholds derived from 1X2, not quoted odds.
