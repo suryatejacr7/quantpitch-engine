@@ -224,6 +224,11 @@ class Notifier:
                 if self.sender(f"* {m}", text, 3):
                     self.starred.add(key)
 
+    def update_small(self, alerts):
+        for a in alerts:
+            if a["key"] not in self.starred and self.sender(f"{a['kind']} {match_line(a['match'])}", a["text"], 4):
+                self.starred.add(a["key"])
+
     def update_comebacks(self, alerts):
         for r in alerts:
             if r["key"] not in self.starred and self.sender(f"FAVOURITE BEHIND {match_line(r['match'])}", r["text"], 4):
@@ -262,6 +267,24 @@ def _view():
     import live_view        # it needs replay.py, which needs this file
     return live_view.View()
 
+def _small():
+    """The UAE leagues, which ESPN lacks. It must never stop the board, so a failure here only switches it off."""
+    try:
+        import small_board      # it needs live_check.py, which needs this file
+        small = small_board.SmallBoard()
+        small_board.check(small)
+        small.settle()
+        return small
+    except Exception as err:
+        print(f"[!] UAE leagues are off this time: {type(err).__name__}: {err}")
+
+def _scan_small(small):
+    try:
+        return small.scan() if small else []
+    except Exception as err:
+        print(f"[!] UAE leagues failed this time: {type(err).__name__}: {err}")
+        return []
+
 def watch(seconds, verified_only):
     logged = live_board.load_logged_keys()
     logged |= {(i, comeback.KEY) for i, key in logged if key.startswith(comeback.KEY)}
@@ -269,6 +292,7 @@ def watch(seconds, verified_only):
     previous, failed, warned = {}, 0, False
     view = _view()
     view.refresh()
+    small = _small()
     # today's favourites for the CLASS_GAP stars, which used to need cell 2 first
     subprocess.run([sys.executable, str(live_board.APP / "shortlist.py"), "24", "--no-fetch"], capture_output=True)
     while True:
@@ -276,6 +300,7 @@ def watch(seconds, verified_only):
         reviews, previous, behind = scan(load_records(), previous, view)
         notifier.update(reviews)
         notifier.update_comebacks(behind)
+        notifier.update_small(_scan_small(small))
         if live_board.FAILED:
             print(f"[!] Not reachable this time: {', '.join(sorted(live_board.FAILED))}")
         failed = failed + 1 if len(live_board.FAILED) == len(live_board.LEAGUES) else 0

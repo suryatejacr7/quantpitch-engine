@@ -210,6 +210,20 @@ behind up to minute 70, `star_board.py` shows and sends the lowest live price wo
 win, and scoring again. It covers every match on the board that has a price from before kickoff, listed by us or not. `paper.py today` prints the
 same prices ahead of kickoff, also for cups ESPN does not carry (Turkish Cup, Emperor Cup, Saudi Super Cup).
 
+### UAE leagues (`small_board.py`)
+    python small_board.py --check                # can the scores be read, matches today
+
+ESPN has no live scores for the UAE. `star_board.py --watch` also follows its Pro League and Division 1 and sends two alerts:
+FAVOURITE BEHIND (as above) and BOTH TO SCORE (one team has scored, the other still does with a chance of 70% or more, up to minute 75).
+The live board and its star rules are unchanged. Alerts and results are kept in `small_alerts.csv`.
+
+Scores come from the UAE FA's own site, free, every scan. It gives no minute, so the clock is worked out from the kickoff. Team strength comes from
+the nightly price list, else from this season's results. Algeria, Vietnam, Egypt and similar have no source: use Quick live check by hand.
+
+Tested at half time on 175 UAE league matches of this season (top three divisions), with strength from earlier results only. One team ahead 1-0:
+both scored in 68%, said 64% (62 matches). A 50%+ favourite one behind: scored again in all 16, avoided defeat in 13 (said 55%), won 5.
+The BOTH TO SCORE alert alone came in 3 of 6 times. Small samples from one country and no prices, so **profit is not tested**.
+
 ## Reading the output
 - **Min odds (+3% EV)**: 3% above the value implied by Pinnacle's margin-free price. It is a price
   threshold, not proof of an edge. DNB and 1X/X2 are thresholds derived from 1X2, not quoted odds.
