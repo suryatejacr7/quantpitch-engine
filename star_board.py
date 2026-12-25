@@ -268,7 +268,7 @@ def _view():
     return live_view.View()
 
 def _small():
-    """Leagues ESPN lacks. It must never stop the board, so a failure here only switches it off."""
+    """The UAE leagues, which ESPN lacks. It must never stop the board, so a failure here only switches it off."""
     try:
         import small_board      # it needs live_check.py, which needs this file
         small = small_board.SmallBoard()
@@ -276,13 +276,13 @@ def _small():
         small.settle()
         return small
     except Exception as err:
-        print(f"[!] Smaller leagues are off this time: {type(err).__name__}: {err}")
+        print(f"[!] UAE leagues are off this time: {type(err).__name__}: {err}")
 
 def _scan_small(small):
     try:
         return small.scan() if small else []
     except Exception as err:
-        print(f"[!] Smaller leagues failed this time: {type(err).__name__}: {err}")
+        print(f"[!] UAE leagues failed this time: {type(err).__name__}: {err}")
         return []
 
 def watch(seconds, verified_only):
