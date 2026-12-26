@@ -154,7 +154,7 @@ def alert(m, before, source, model):
     # The bet to log and lead with: the first that is likely and not too short, else win or draw
     lead = next((b for b in bets if SURE <= share[b] <= 1 / LEG_PRICE), f"{key}-dc" if kind == FAV else "btts")
     name = lambda b: live_check.bet_name(b, m["H"]["name"], m["A"]["name"])
-    lines = [f"{name(b)}: chance {share[b]:.0%}, only at {need[b]:.2f} or higher" for b in [lead, *(b for b in bets if b != lead)] if need[b]]
+    lines = [f"{name(b)}: chance {share[b]:.0%}, {comeback.two_prices(share[b], need[b])}" for b in [lead, *(b for b in bets if b != lead)] if need[b]]
     told = {"list": "our price list", "results": "this season's results only, a rougher guess"}[source]
     return {"key": (m["id"], kind), "kind": kind, "match": m, "team": team, "bet": lead, "chance": share[lead], "lowest": need[lead],
             "source": source, "also": " | ".join(lines[1:]),

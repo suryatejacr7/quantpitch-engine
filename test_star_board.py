@@ -34,6 +34,7 @@ def test_verified_needs_chance_and_second_look():
     good = sb.review(match(), text, RECORDS, held=True)
     assert good["verified"] and good["market"] == "Over 2.5"
     assert abs(good["min_odds"] * good["chance"] - 1.03) < 1e-9
+    assert f"good from {good['min_odds']:.2f}, small stake from " in sb.bet_line(good)
     assert not sb.review(match(minute=78), text, RECORDS, held=True)["verified"]
 
 

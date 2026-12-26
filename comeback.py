@@ -60,6 +60,11 @@ def chances(fair, minute):
 def lowest(chance):
     return math.ceil((1 + TARGET_EV) / chance * 100 - 1e-9) / 100
 
+def two_prices(chance, good):
+    """The prices of every live alert. good: the lowest price with our safety margin. Between break-even and good only a small stake fits."""
+    even = math.ceil(100 / chance - 1e-9) / 100
+    return f"good from {good:.2f}, small stake from {even:.2f}"
+
 def favourite(slate_row):
     """Slate row -> (side "H"/"A", fair) for a strong favourite priced by Pinnacle, else None."""
     if "no Pinnacle 1X2" in (slate_row.get("flags") or "") or not slate_row.get("p_h"):
@@ -96,5 +101,5 @@ def alerts(rows, entries, find):
                     "signal": f"{KEY} -> {me['name']}: win or draw / win",
                     "text": f"{me['name']} was {entry['fair'][0]:.0%} to win before kickoff and is one behind.\n"
                             + (RULE if still_favourite(tuple(entry["fair"]), m["min"]) else NO_RULE)
-                            + "\n".join(f"{k}: only at {lowest(p):.2f} or higher (chance {p:.0%})" for k, p in c.items())})
+                            + "\n".join(f"{k}: {two_prices(p, lowest(p))} (chance {p:.0%})" for k, p in c.items())})
     return out

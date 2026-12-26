@@ -28,6 +28,13 @@ def test_chances_fall_with_time_and_match_history():
     assert comeback.lowest(0.5) == 2.06
 
 
+def test_alert_shows_the_good_price_and_the_break_even_price():
+    assert comeback.two_prices(0.73, 1.45) == "good from 1.45, small stake from 1.37"
+    assert comeback.two_prices(0.5, comeback.lowest(0.5)) == "good from 2.06, small stake from 2.00"
+    text = found(live())[0]["text"]
+    assert text.count("good from") == text.count("small stake from") == 3
+
+
 def test_alert_only_when_the_strong_favourite_is_one_behind():
     assert found(live())[0]["team"] == "Galatasaray"
     for m in (live((1, 0)), live((0, 0)), live((0, 2)), live(minute=80), live(red=1)):
