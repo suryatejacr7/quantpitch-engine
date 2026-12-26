@@ -169,7 +169,7 @@ def review(match, text, records, held, view=None):
 
 def bet_line(r):
     pick = f"{r['team']} {r['market']}" if r["team"] else r["market"]
-    line = f"{pick} | chance {r['chance']:.0%} | only at {r['min_odds']:.2f} or higher"
+    line = f"{pick} | chance {r['chance']:.0%} | {comeback.two_prices(r['chance'], r['min_odds'])}"
     if r.get("price"):
         line += f" | DraftKings paid {r['price']:.2f} when it appeared"
     return line

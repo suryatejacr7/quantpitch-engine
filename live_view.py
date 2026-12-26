@@ -62,7 +62,7 @@ class View:
     def also(self, m, chances, bet):
         """Up to two more of Surya's bet types that are likely, but not so sure that the price must be under LEG_PRICE. '' without any."""
         found = [(b, chances[b]) for b in OTHERS if b != bet and SURE <= chances.get(b, 0) <= 1 / LEG_PRICE]
-        names = [f"{live_check.bet_name(b, m['H']['name'], m['A']['name'])} {p:.0%}, from {self.lowest(m, p):.2f}"
+        names = [f"{live_check.bet_name(b, m['H']['name'], m['A']['name'])} {p:.0%}, {comeback.two_prices(p, self.lowest(m, p))}"
                  for b, p in sorted(found, key=lambda x: -x[1])[:2]]
         return f"Also likely: {' | '.join(names)}" if names else ""
 
