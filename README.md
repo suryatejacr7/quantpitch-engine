@@ -65,6 +65,7 @@ calls on, `scoreboard.gut` moves our chance by how far those calls beat it, pull
 A favourite alert during a match also says whether Surya's comeback rule fits: one goal behind, but still likelier to win than the opponent.
 
 ## Match sheet
+    python checklist.py --date 2026-12-27                    # Surya's checklist on every league match of the day (--brief for one line each)
     python match_sheet.py "Olympiacos" "AEK Athens"          # facts by layer, no prices, about 5 seconds
     python match_sheet.py "Olympiacos" "AEK Athens" --price  # also opening price against the price now
     python match_sheet.py "Olympiacos" "AEK Athens" --live   # score, shots, cards and latest events
