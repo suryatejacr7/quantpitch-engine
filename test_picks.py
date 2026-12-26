@@ -319,3 +319,33 @@ def test_each_side_reads_its_own_handicap_line():
 def test_a_handicap_price_that_does_not_fit_the_match_is_ignored():
     wrong = {(o["market"], o["selection"]): o for o in picks.options(handicap_row({"0.5": [2.6, 1.5]}))}
     assert wrong["dc", "1X"]["price"] == 1.73 and wrong["1x2", "A"]["price"] == 1.93
+
+
+def test_full_list_shows_every_fitting_match_and_says_why_the_others_are_out():
+    at = datetime.now(timezone.utc)
+    good = [row(home=f"T{i}", event_id=f"id{i}") for i in range(5)]
+    out = [row(home="Short", odds_h="1.10", p_h="0.88", p_d="0.08", p_a="0.04", f_h="0.88", f_d="0.08", f_a="0.04", odds_d="9.0", odds_a="19.0"),
+           row(home="Unpriced", odds_h="", odds_d="", odds_a=""),
+           row(home="Even", p_h="0.37", p_d="0.28", p_a="0.35", f_h="0.37", f_d="0.28", f_a="0.35", odds_h="2.6", odds_d="3.3", odds_a="2.7"),
+           row(home="Dear", odds_h="1.42"), row(home="Odd", odds_h="1.95")]
+    slate = good + out
+    assert len(picks.likely(slate, at)) == 3
+    assert all(picks.leg(r) in picks.fitting(r) for r in good) and not any(picks.fitting(r) for r in out)
+    page = picks.text(picks.card(slate, at, 3000, 0.03, 0.02), 3000, [], at, picks.likely(slate, at))
+    assert "fits (5 of 10 checked)" in page and "Left out, and why (5)" in page
+    left = page.split("## Left out, and why")[1]
+    for home, why in (("Short", "is under 1.17, only for live"), ("Unpriced", "no Dafabet price saved"), ("Even", "no bet with a saved price reaches 60%"),
+                      ("Dear", "prices are poor. Closest: Dear to win at 1.42"), ("Odd", "check the news first")):
+        assert any(line.startswith(f"- {home} v") and why in line for line in left.splitlines()), home
+
+
+def test_full_list_names_each_bet_type_once():
+    r = row(more='{"book": {"dnb": [1.3, 3.4], "dc": [1.2, 1.4, 2.6]}}')
+    assert [o["bet"] for o in picks.fitting(r)] == ["Win", "Draw No Bet", "Double Chance"]
+
+
+def test_full_list_marks_a_btts_chance_that_is_our_estimate():
+    chances = {"p_h": "0.45", "p_d": "0.25", "p_a": "0.3", "f_h": "0.45", "f_d": "0.25", "f_a": "0.3", "odds_h": "2.1", "odds_a": "3.1"}
+    r = row(p_o25="0.62", more='{"book": {"btts": [1.6, 2.2]}}', **chances)
+    assert [(o["name"], o["tested"]) for o in picks.fitting(r)] == [("BTTS Yes", False)] and picks.leg(r) is None
+    assert "BTTS Yes 65% (our estimate) at 1.60" in "\n".join(picks.full_text([r], lambda r: "x", lambda r: "y"))

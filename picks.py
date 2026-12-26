@@ -287,6 +287,54 @@ def leg(r):
     fits = [o for o in fits if o["bet"] != "Goals"] or fits
     return max(fits, key=lambda o: o["p"], default=None)
 
+def fitting(r):
+    """The likeliest option of every bet type that may be bet on this match, in Surya's order, or [].
+    The same rules as leg(), but all five types, no limit on matches, and BTTS also from our own estimate."""
+    if short(r) or any(o["gap"] > paper.BOOK_GAP for o in bets(r)):
+        return []
+    out = {}
+    for o in sorted(options(r), key=lambda o: paper.BETS.index(o["bet"])):
+        if o["gap"] <= paper.BOOK_GAP and o["price"] >= LEG_PRICE and o["p"] >= LIKELY_CHANCE and verdict(o) != "poor" and (o["bet"] not in out or o["p"] > out[o["bet"]]["p"]):
+            out[o["bet"]] = o
+    return list(out.values())
+
+def dropped(r):
+    """Why no bet type fits this match."""
+    if side := short(r):
+        return f"{r['home' if side == 'H' else 'away']} is under {LEG_PRICE:.2f}, only for live"
+    if odd := max((o for o in bets(r) if o["gap"] > paper.BOOK_GAP), key=lambda o: o["gap"], default=None):
+        return f"Dafabet and Pinnacle disagree by {100 * odd['gap']:.0f} points on {odd['name']}, so check the news first"
+    every = options(r)
+    priced = [o for o in every if o["price"]]
+    if not priced:
+        return "no Dafabet price saved" if every else "no usable price"
+    likely_ones = [o for o in priced if o["p"] >= LIKELY_CHANCE]
+    if not likely_ones:
+        return f"no bet with a saved price reaches {LIKELY_CHANCE:.0%}"
+    long_enough = [o for o in likely_ones if o["price"] >= LEG_PRICE]
+    if not long_enough:
+        return f"every likely bet is under {LEG_PRICE:.2f}"
+    o = max(long_enough, key=worth)
+    return f"prices are poor. Closest: {o['name']} at {o['price']:.2f}, we make it {o['p']:.0%}"
+
+def full_text(slate, title, when):
+    """Every match of the list: the bet types that fit, then the others with the reason."""
+    slate = sorted(slate, key=lambda r: r["kickoff_utc"])
+    fits = [(r, x) for r in slate if (x := fitting(r))]
+    rest = [r for r in slate if not fitting(r)]
+    lines = [f"## All matches where a bet type fits ({len(fits)} of {len(slate)} checked)", "",
+             f"Win, Draw No Bet, BTTS, Double Chance and goals, at {LIKELY_CHANCE:.0%} or more and {LEG_PRICE:.2f} or higher, without a poor price. "
+             "The tickets above show only the likeliest three of each group. This is where the research starts, not a list to bet as it is.", ""]
+    if fits:
+        lines += ["| Kickoff | Match | League | Bets that fit |", "|---|---|---|---|"]
+        lines += [f"| {when(r)} | {title(r)} | {NAMES.get(r['league'], r['league'])} | "
+                  + "; ".join(f"{o['name']} {o['p']:.0%}{'' if o['tested'] else ' (our estimate)'} at {o['price']:.2f}{' as Asian Handicap ' + o['slip'] if o.get('slip') else ''}" for o in x) + " |" for r, x in fits]
+    else:
+        lines.append("None today.")
+    if rest:
+        lines += ["", f"## Left out, and why ({len(rest)})", ""] + [f"- {title(r)}, {when(r)}: {dropped(r)}." for r in rest]
+    return lines + [""]
+
 def likely(slate, at):
     """[(bet, row)]: the ticket legs. At most LEGS for each group of kickoffs, groups in time order, best chances first."""
     legs = [(o, r) for r in slate if paper.iso(r["kickoff_utc"]) > at and (o := leg(r))]
@@ -486,12 +534,7 @@ def text(rows, bankroll, ledger, at, found=(), calls=()):
         lines += ["- **Also in a ticket above:** stake this match once, here or there."] if id(r) in in_ticket else []
         lines += [f"- **Check:** {c}"] if (c := _checks(r, o)) else []
         lines.append("")
-    if rest := [r for grade, _, r, _ in rows if grade != "BET" and id(r) not in in_ticket | on_live]:
-        lines += [f"## Leave these ({len(rest)})", ""]
-        for r in rest:
-            grade, words = advice(r)
-            lines.append(f"- {title(r)}, {when(r)}: {'likely enough, but its group has three better legs.' if grade == 'LIKELY' else words}")
-        lines.append("")
+    lines += full_text([x[2] for x in rows], title, when)
     live = [(r, h) for _, _, r, _ in rows if id(r) not in on_live and (h := half_time(r))]
     if live:
         live.sort(key=lambda x: x[0]["kickoff_utc"])
