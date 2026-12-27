@@ -12,11 +12,13 @@ teams to score, Double Chance. A tick is a fact, not a chance: the ticks sort th
 Tested on 8,103 league favourites (50%+ in the football model) since July 2025, counting form, meetings, ground and weak opponent:
 with all four they won 70%, with none 54%. The model already knew most of that. Only two cases did clearly worse than it said, and
 those print "careful": no tick at all (said 58%, won 54%) and an opponent with two or more (said 56%, won 50%). Not tested against prices.
+The UAE's top two divisions come from the UAE FA's own site: this season only and without the football model.
 Line-ups, injuries, cup matches and the coach's plans aren't in here: match_sheet.py and a search by hand come after this list.
 """
 import argparse
 import csv
 import json
+import urllib.error
 from collections import defaultdict
 from datetime import datetime, timedelta
 
@@ -24,11 +26,13 @@ import football
 import match_sheet as ms
 from core import LIVE_LEAGUES
 from paper import DATA_DIR, IST, iso, now
+from small_board import UAE_LEAGUES, UAE_TIME, Emirates
 
 TABLE_URL = "https://site.api.espn.com/apis/v2/sports/soccer/{}/standings"
 MORE = {"EN5": "eng.5", "SC1": "sco.2"}      # leagues Surya bets on that the live board doesn't cover
 NO_TABLE = {"FAC", "DFB", "KSC", "UECL", "ACL", "ACL2", "BRC", "LIB", "SUD", "ASC"}      # cups
 LEAGUES = {**{c: s for c, s in LIVE_LEAGUES.items() if c not in NO_TABLE and s.count(".") <= 2}, **MORE}
+UAE = {code: number for number, code in UAE_LEAGUES.items()}      # our code -> their competition number
 YEARS = 5
 FEW = 5                 # a record from fewer matches gets no tick
 GOOD, POOR = 1.8, 1.2   # points a match
@@ -157,6 +161,34 @@ def read(slug, start, end):
     return sorted(done, key=lambda g: g["at"]), sorted(today, key=lambda g: g["at"]), [y for y, p in zip(years, pages) if p is None]
 
 
+def read_uae(start, end):
+    """{code: (finished matches oldest first, matches of the day)} for the UAE's top two divisions, this season."""
+    first = datetime(start.year if start.month >= 7 else start.year - 1, 7, 1)
+    out = {code: ([], []) for code in UAE}
+    for m in Emirates().matches(first, end.astimezone(UAE_TIME)):
+        done, today = out[UAE_LEAGUES[m["competition_id"]]]
+        g = {"at": datetime.strptime(m["time"], "%Y-%m-%d %I:%M %p").replace(tzinfo=UAE_TIME), "h": m["club1"], "a": m["club2"],
+             "home": m["club1"], "away": m["club2"], "neutral": False}
+        if g["at"] >= start:
+            today += [g] if g["at"] < end else []
+        elif m.get("status_id") in ("4", "5", "6") and m.get("team1_score") not in (None, ""):
+            done.append({**g, "hg": int(m["team1_score"]), "ag": int(m["team2_score"])})
+    return {code: tuple(sorted(rows, key=lambda g: g["at"]) for rows in pair) for code, pair in out.items()}
+
+
+def table_from(games):
+    """A league table worked out from the results, for leagues whose table can't be read."""
+    out = {}
+    for g in games:
+        for t in (g["h"], g["a"]):
+            r = out.setdefault(t, {"id": t, "name": t, "group": 0, "pts": 0, "played": 0, "zone": "", "diff": 0, "scored": 0})
+            mine, theirs = (g["hg"], g["ag"]) if t == g["h"] else (g["ag"], g["hg"])
+            r["pts"], r["played"], r["diff"], r["scored"] = r["pts"] + points(g, t), r["played"] + 1, r["diff"] + mine - theirs, r["scored"] + mine
+    for n, r in enumerate(sorted(out.values(), key=lambda r: (-r["pts"], -r["diff"], -r["scored"])), 1):
+        r["rank"] = n
+    return out
+
+
 def read_table(slug):
     """{team id: row}. A split league gives one table per group, and rivals count inside the group only."""
     r = ms.requests.get(TABLE_URL.format(slug), timeout=12)
@@ -255,9 +287,10 @@ def main():
     day = datetime.strptime(args.date, "%Y-%m-%d") if args.date else now().astimezone(IST) - timedelta(hours=9)
     nine = datetime(day.year, day.month, day.day, 9, tzinfo=IST)
     start, end = nine if args.date else now(), nine + timedelta(days=1)
-    codes = args.leagues.upper().split(",") if args.leagues else list(LEAGUES)
-    if unknown := [c for c in codes if c not in LEAGUES]:
-        raise SystemExit(f"Unknown league {', '.join(unknown)}. Codes: {', '.join(LEAGUES)}")
+    asked = args.leagues.upper().split(",") if args.leagues else [*LEAGUES, *UAE]
+    if unknown := [c for c in asked if c not in LEAGUES and c not in UAE]:
+        raise SystemExit(f"Unknown league {', '.join(unknown)}. Codes: {', '.join([*LEAGUES, *UAE])}")
+    codes = [c for c in asked if c in LEAGUES]
     days = sorted({(start - timedelta(days=1)).strftime("%Y%m%d"), start.strftime("%Y%m%d"), end.strftime("%Y%m%d")})
     on = ms.many(lambda c: any(start <= iso(e["date"]) < end for d in days for e in ms.get(f"{LEAGUES[c]}/scoreboard", dates=d).get("events", [])), codes)
     if failed := [c for c, x in zip(codes, on) if x is None]:
@@ -266,12 +299,19 @@ def main():
     want = [ms.norm(x) for x in (args.only or "").split(",") if x.strip()]
     model = football.Model()
     forecast, found = saved_btts(model), []
+    leagues = []
     for code in codes:
         done, today, lost = read(LEAGUES[code], start, end)
         if lost:
             print(f"[!] {code}: no matches read for {', '.join(map(str, lost))}, so form or meetings may be incomplete")
-        table = (ms.many(read_table, [LEAGUES[code]])[0] or {})
-        table = table if usable(table, done) else {}
+        table = ms.many(read_table, [LEAGUES[code]])[0] or {}
+        leagues.append((code, done, today, table if usable(table, done) else {}))
+    if any(c in UAE for c in asked):
+        try:
+            leagues += [(code, done, today, table_from(done)) for code, (done, today) in read_uae(start, end).items() if code in asked and today]
+        except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as e:
+            print(f"[!] The UAE FA's site gave no answer ({e}): look the UAE up by hand")
+    for code, done, today, table in leagues:
         past, playing = defaultdict(list), {}
         for g in done:
             past[g["h"]].append(g)
@@ -281,8 +321,8 @@ def main():
         rate = both_scored(done[-380:]) / len(done[-380:]) if done else 0.52
         found += [look(g, code, past, table, playing, rate, model, forecast) for g in today
                   if not want or any(w in ms.norm(n) for w in want for n in (g["home"], g["away"]))]
-    print(f"# Checklist, {start.astimezone(IST):%a %d %b %H:%M} to {end.astimezone(IST):%a %d %b %H:%M} IST: {len(found)} matches in {len(codes)} leagues")
-    print("League matches only. Not covered here, look up by hand: UAE, Thailand, Indonesia, Wales, all cups. Line-ups and injuries come later.")
+    print(f"# Checklist, {start.astimezone(IST):%a %d %b %H:%M} to {end.astimezone(IST):%a %d %b %H:%M} IST: {len(found)} matches in {len(leagues)} leagues")
+    print("League matches only. Not covered here, look up by hand: Thailand, Indonesia, Wales, Egypt, Tunisia, Morocco, all cups. Line-ups and injuries come later.")
     found.sort(key=lambda m: (not m["fits"], -max((c for c, _ in m["fits"]), default=0), m["g"]["at"]))
     for m in found:
         print("- " + headline(m)) if args.brief else show(m)
