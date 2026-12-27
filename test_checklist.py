@@ -63,3 +63,15 @@ def test_bet_types():
     assert ck.fits(("A", "B"), [0.2, 0.25, 0.55], 0.62)[1] == (0.62, "both teams to score")
     assert ck.fits(("A", "B"), [0.38, 0.27, 0.35], 0.5) == [] == ck.fits(("A", "B"), None, 0.5)
     assert abs(ck.btts_chance(0.5, [game("A", "B", 1, 1, 1)] * 10, []) - 0.56) < 1e-9
+
+
+def test_uae_matches_and_a_table_from_results(monkeypatch):
+    def match(day, h, a, score=None, league="2572"):
+        m = {"time": f"2026-12-{day} 4:50 PM", "club1": h, "club2": a, "competition_id": league}
+        return {**m, "status_id": "5", "team1_score": str(score[0]), "team2_score": str(score[1])} if score else m
+    rows = [match(20, "A", "B", (2, 0)), match(13, "B", "C", (1, 1)), match(27, "C", "A"), match(29, "A", "C"), match(20, "X", "Y")]
+    monkeypatch.setattr(ck.Emirates, "matches", lambda self, start, end: rows)
+    done, today = ck.read_uae(AT - timedelta(hours=6), AT + timedelta(hours=18))["UAE2"]
+    assert [g["home"] for g in done] == ["B", "A"] and [g["home"] for g in today] == ["C"]
+    table = ck.table_from(done)
+    assert [(t, table[t]["pts"], table[t]["rank"]) for t in ("A", "C", "B")] == [("A", 3, 1), ("C", 1, 2), ("B", 1, 3)]
