@@ -17,8 +17,10 @@ import live_model
 from core import LIVE_LEAGUES
 from live_train import decimal
 
-PRICES = live_board.APP / "live_prices.csv"
+PRICES = live_board.APP / "live_prices_steady.csv"     # live_prices.csv, used until 27 Dec 2026, took prices at first sight: some belong to another score
 FIELDS = ["at_ist", "match_id", "signal_key", "bet", "minute", "score", "chance", "lowest", "price"]
+STEADY = 45                 # seconds the score and red cards must stand before a live price is taken
+MAX_ASKS = 15               # looks at one score before giving up on a price that never moves
 ASK_AGAIN = 600             # seconds before a match without a price is asked for again
 SURE = 0.70                 # the board's own limit for a verified star
 OTHERS = ("home", "away", "home-dnb", "away-dnb", "btts", "home-dc", "away-dc")     # Surya's bet types in order, no goal lines
@@ -34,8 +36,8 @@ def share(won_lost):
 
 class View:
     def __init__(self):
-        self.model, self.before, self.asked = live_model.load(), {}, {}
-        self.priced = {(r["match_id"], r["signal_key"]): float(r["price"] or 0) for r in saved()}      # alert -> its first live price, 0 without one
+        self.model, self.before, self.asked, self.looks = live_model.load(), {}, {}, {}
+        self.priced = {(r["match_id"], r["signal_key"]): (r["bet"], float(r["price"] or 0)) for r in saved()}      # alert -> its bet and first proven live price
 
     def refresh(self):
         """Keep today's price list fresh, so the board needs no other cell."""
@@ -66,15 +68,35 @@ class View:
                  for b, p in sorted(found, key=lambda x: -x[1])[:2]]
         return f"Also likely: {' | '.join(names)}" if names else ""
 
+    def fresh_prices(self, m):
+        """DraftKings' live prices once they are proven to belong to this score, else {}.
+
+        ESPN gives no time with a price. It can still be the one from before a goal, already count a penalty that is not in the score, or stand
+        still for minutes. So the score and red cards must have stood for STEADY seconds and the price must have moved in that time."""
+        state = m["H"]["g"], m["A"]["g"], m["H"]["red"], m["A"]["red"]
+        look = self.looks.get(m["id"])
+        if not look or look["state"] != state:
+            look = self.looks[m["id"]] = {"state": state, "since": time.time(), "first": ask_prices(m), "asked": 0}
+            return {}
+        if time.time() - look["since"] < STEADY or look["asked"] >= MAX_ASKS:
+            return {}
+        look["asked"] += 1
+        now = ask_prices(m)
+        if not look["first"]:       # suspended or not reachable at the first look, so there is nothing to compare with yet
+            look["first"] = now
+        return now if now != look["first"] else {}
+
     def add_prices(self, alerts):
-        """Give alerts DraftKings' live price from when they first appeared, and save it then. alerts: dicts with key, match, bet, chance, min_odds."""
+        """Give alerts DraftKings' live price from the first look at which it is proven fresh, and save it then. alerts: dicts with key, match, bet, chance, min_odds."""
         new = [r for r in alerts if r["key"] not in self.priced]
-        prices = {i: ask_prices(m) for i, m in {r["match"]["id"]: r["match"] for r in new}.items()}
+        prices = {i: self.fresh_prices(m) for i, m in {r["match"]["id"]: r["match"] for r in new}.items()}
         for r in new:
-            self.priced[r["key"]] = prices[r["match"]["id"]].get(r["bet"], 0)
-            save(r["match"], r["key"][1], r["bet"], r["chance"], r["min_odds"], self.priced[r["key"]])
+            if price := prices[r["match"]["id"]].get(r["bet"]):
+                self.priced[r["key"]] = r["bet"], price
+                save(r["match"], r["key"][1], r["bet"], r["chance"], r["min_odds"], price)
         for r in alerts:
-            r["price"] = self.priced[r["key"]]
+            bet, price = self.priced.get(r["key"], ("", 0))
+            r["price"] = price if bet == r["bet"] else 0        # a star can change its bet with the score
 
     def favourite(self, m):
         """A watch-list entry for comeback.alerts() when one team is a goal behind, or None."""
@@ -131,7 +153,7 @@ def saved():
 
 
 def save(m, key, bet, chance, lowest, price):
-    """The first sight of an alert: our chance and the live price then, or an empty price when DraftKings shows none."""
+    """Our chance and DraftKings' live price at the first look at which that price is proven fresh."""
     new = not PRICES.exists() or PRICES.stat().st_size == 0
     with PRICES.open("a", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, FIELDS)

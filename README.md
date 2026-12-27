@@ -203,7 +203,7 @@ from July 2025 on, with a model that learned only from older matches:
 Stars the old way verified and the new one doesn't won 64%. A star without a price from before kickoff (about 4% of matches) is shown but never verified. The lowest
 price is the same as in Quick live check. "Also likely" names other bet types at 70% or more on that match.
 
-`live_prices.csv` keeps DraftKings' live price from when each alert first appeared, where ESPN shows one, and `--audit` turns finished alerts into money per ₹100.
+`live_prices_steady.csv` keeps DraftKings' live price for each alert once the score has stood for 45 seconds and the price has moved since, where ESPN shows one, and `--audit` turns finished alerts into money per ₹100.
 Past live prices don't exist, so profit is unknown until about 200 of these have finished.
 
 **Favourite behind** (`comeback.py`): when a strong favourite (62%+ to win before kickoff) is one goal
