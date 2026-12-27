@@ -165,14 +165,20 @@ def review(match, text, records, held, view=None):
     return {"key": (match["id"], key), "match": match, "kind": kind, "team": team, "text": text, "bet": bet,
             "market": market(family, me["g"], them["g"]), "chance": p, "min_odds": lowest or 99.0,
             "also": view.also(match, known, bet) if known else "",
-            "pros": pros, "cons": cons, "verified": all(checks)}
+            "pros": pros, "cons": cons, "verified": all(checks), "waiting": checks[0] and all(checks[2:]) and not held}
 
 def bet_line(r):
     pick = f"{r['team']} {r['market']}" if r["team"] else r["market"]
     line = f"{pick} | chance {r['chance']:.0%} | {comeback.two_prices(r['chance'], r['min_odds'])}"
     if r.get("price"):
-        line += f" | DraftKings paid {r['price']:.2f} when it appeared"
+        line += f" | DraftKings paid {r['price']:.2f} soon after it appeared"
     return line
+
+def status_line(r):
+    """First line of the phone message for a star that is not verified, so it doesn't read like a tip."""
+    if r["waiting"]:
+        return "WAIT, not a bet yet. A VERIFIED message follows if it still holds at the next look."
+    return "DON'T BET, for information only."
 
 def match_line(m):
     return f"{m['lg']} {m['clk']} {m['H']['name']} {m['H']['g']}-{m['A']['g']} {m['A']['name']}"
@@ -220,7 +226,7 @@ class Notifier:
                     self.verified.add(key)
                     self.starred.add(key)
             elif key not in self.starred and not self.verified_only:
-                text = f"{bet_line(r)}\n- {'; '.join(r['cons'])}\n{r['text']}"
+                text = f"{status_line(r)}\n{bet_line(r)}\n- {'; '.join(r['cons'])}\n{r['text']}"
                 if self.sender(f"* {m}", text, 3):
                     self.starred.add(key)
 

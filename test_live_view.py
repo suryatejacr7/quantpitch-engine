@@ -48,10 +48,14 @@ def test_every_match_on_the_board_can_give_a_comeback_alert(view, monkeypatch, c
     monkeypatch.setattr(live_board, "scan_once", lambda: [match((0, 1))])
     monkeypatch.setattr(live_board, "load_live_watch", lambda: [])
     monkeypatch.setattr(live_board, "log_new_alerts", lambda rows: 0)
-    monkeypatch.setattr(live_view, "ask_prices", lambda m: {"home-dc": 1.5, "home": 2.4})
+    clock = iter(range(10**4, 10**6, 60))
+    monkeypatch.setattr(live_view.time, "time", lambda: next(clock))
+    prices = iter([{"home-dc": 1.4, "home": 2.2}])
+    monkeypatch.setattr(live_view, "ask_prices", lambda m: next(prices, {"home-dc": 1.5, "home": 2.4}))
     behind = sb.scan({}, {}, view)[2]
     assert [b["team"] for b in behind] == ["Lions"] and "comeback rule fits" in behind[0]["text"]
-    sb.scan({}, {}, view)
+    assert live_view.saved() == []          # the first look only notes the price
+    sb.scan({}, {}, view), sb.scan({}, {}, view)
     assert [(r["signal_key"], r["price"]) for r in live_view.saved()] == [("FAV_BEHIND-dc", "1.5"), ("FAV_BEHIND", "2.4")]     # once each
     assert view.favourite(match((1, 0))) is None and view.favourite(match((0, 2))) is None and view.favourite(match((0, 1), i="2")) is None
 
@@ -75,3 +79,44 @@ def test_money_line_uses_the_price_at_the_alert(view, capsys):
     live_view.print_profit(rows)
     out = capsys.readouterr().out
     assert "every alert: 2 bets" in out and "lowest price or higher: 1 bets" in out and "₹+50.0" in out
+
+
+def test_price_must_belong_to_the_score(view, monkeypatch):
+    now, before_goal = [0], {"home-dc": 1.01}
+    monkeypatch.setattr(live_view.time, "time", lambda: now[0])
+
+    def look(at, offered, score=(0, 1), red=(0, 0), bet="home-dc"):
+        now[0] = at
+        monkeypatch.setattr(live_view, "ask_prices", lambda m: offered)
+        r = {"key": ("1", "TRAILING_SIEGE -> Lions"), "match": match(score, 75, red), "bet": bet, "chance": 0.44, "min_odds": 2.46}
+        view.add_prices([r])
+        return r["price"]
+    # Genk 0-1 Lommel, 27 Dec 2026: 1.01 was the price from before the goal
+    assert [look(t, before_goal) for t in (1000, 1060, 1120)] == [0, 0, 0] and not live_view.saved()     # it stands still, so it proves nothing
+    assert look(1180, {"home-dc": 1.9}, red=(1, 0)) == 0        # a red card starts the wait again
+    assert look(1200, {"home-dc": 2.1}, red=(1, 0)) == 0        # moved, but too soon
+    assert look(1240, {}, red=(1, 0)) == 0                      # betting is suspended
+    assert look(1300, {"home-dc": 2.01}, red=(1, 0)) == 2.01
+    assert look(1360, {"home-dc": 2.5}, red=(1, 0)) == 2.01     # saved once
+    assert look(1420, {}, red=(1, 0), bet="home-dnb") == 0      # never the price of another bet
+    assert [(r["bet"], r["price"]) for r in live_view.saved()] == [("home-dc", "2.01")]
+
+
+def test_first_price_after_a_break_proves_nothing_yet(view, monkeypatch):
+    offers = iter([{}, {"home-dc": 1.01}, {"home-dc": 1.01}, {"home-dc": 2.0}])
+    now = [0]
+    monkeypatch.setattr(live_view.time, "time", lambda: now[0])
+    monkeypatch.setattr(live_view, "ask_prices", lambda m: next(offers))
+    seen = []
+    for now[0] in (1000, 1060, 1120, 1180):
+        seen.append(view.fresh_prices(match((0, 1), 75)))
+    assert seen == [{}, {}, {}, {"home-dc": 2.0}]
+
+
+def test_unverified_star_does_not_read_like_a_tip(view):
+    star = lambda team, held: sb.review(match(), f"EARLY_PUSH -> {team}: ML / DNB / Next Goal", {}, held, view)
+    assert sb.status_line(star("Lions", False)).startswith("WAIT")
+    assert sb.status_line(star("Bears", False)).startswith("DON'T BET")
+    sent, n = [], sb.Notifier(set(), sender=lambda title, text, priority: sent.append(text) or True)
+    n.update([star("Bears", False)]), n.update([star("Lions", True)])
+    assert sent[0].startswith("DON'T BET") and "good from" in sent[0] and "BET" not in sent[1]
