@@ -60,8 +60,18 @@ def bet_name(bet, home, away):
              "away-dc": f"{away} or draw", "no-draw": f"{home} or {away} (no draw)", "draw": "Draw"}
     if bet in fixed:
         return fixed[bet]
+    if spread := handicap(bet):
+        return f"{home if spread[0] == 'home' else away} {spread[1]:+g} Asian handicap"
     side, line = goal_line(bet)
     return f"{side.title()} {line:g} goals"
+
+def handicap(bet):
+    """home-ah-1 is the home team minus one goal, away-ah+1 the away team plus one."""
+    m = re.fullmatch(r"(home|away)-ah([+-]\d+(?:\.(?:25|5|75))?)", bet)
+    return (m[1], float(m[2])) if m else None
+
+def quarter_lines(line):
+    return (line - 0.25, line + 0.25) if line * 4 % 2 else (line, line)        # Asian quarter lines are two half bets
 
 def goal_line(bet):
     m = re.fullmatch(r"(over|under)-(\d+(?:\.(?:0|5|25|75))?)", bet)
@@ -78,9 +88,11 @@ def outcome(bet, h, a):
         return np.where(yes[bet], 1.0, -1.0)
     if bet in ("home-dnb", "away-dnb"):
         return np.sign(h - a) * (1.0 if bet == "home-dnb" else -1.0)
+    if spread := handicap(bet):
+        lead = h - a if spread[0] == "home" else a - h
+        return sum(np.sign(lead + x) for x in quarter_lines(spread[1])) / 2
     side, line = goal_line(bet)
-    halves = (line - 0.25, line + 0.25) if line * 4 % 2 else (line, line)      # Asian quarter lines are two half bets
-    return sum(np.sign(h + a - x) for x in halves) / 2 * (1.0 if side == "over" else -1.0)
+    return sum(np.sign(h + a - x) for x in quarter_lines(line)) / 2 * (1.0 if side == "over" else -1.0)
 
 def menu(goals):
     """Bets on offer in Surya's order: win, Draw No Bet, both to score, Double Chance, goals last."""

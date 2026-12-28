@@ -49,7 +49,11 @@ def test_outcomes_including_refunds_and_quarter_lines():
     assert [got("over-2.75", g, 0) for g in (2, 3, 4)] == [-1, 0.5, 1]
     assert [got("over-2.25", g, 0) for g in (2, 3)] == [-0.5, 1]
     assert [got("over-3", g, 0) for g in (2, 3, 4)] == [-1, 0, 1] and got("under-2.5", 1, 1) == 1
-    for bad in ("over-2.6", "corner", "over-"):
+    assert [got("away-ah+1", h, a) for h, a in ((1, 1), (2, 1), (3, 1))] == [1, 0, -1]
+    assert [got("home-ah-1", h, 0) for h in (0, 1, 2)] == [-1, 0, 1]
+    assert [got("home-ah-0.75", h, 0) for h in (0, 1, 2)] == [-1, 0.5, 1]
+    assert lc.bet_name("away-ah+1", "Adelaide", "Mariners") == "Mariners +1 Asian handicap"
+    for bad in ("over-2.6", "corner", "over-", "away-ah1", "home-ah-0.6"):
         with pytest.raises(ValueError):
             lc.outcome(bad, 1, 1)
 

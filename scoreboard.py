@@ -8,7 +8,7 @@
   python scoreboard.py nightly                                fill in scores from ESPN
   python scoreboard.py report
 
-Bets are home, away, home-dnb, away-dnb, home-dc, away-dc, btts, btts-no, over-2.5 and so on, as in live_check.py.
+Bets are home, away, home-dnb, away-dnb, home-dc, away-dc, btts, btts-no, over-2.5, away-ah+1 (Asian handicap) and so on, as in live_check.py.
 Calls are kept in calls.csv next to the ledger. A call made before kickoff brings in the model's own call on that match.
 Write a call down before its result is known; `add` refuses one for a match that must be over. Money bets stay in bets.csv.
 """
