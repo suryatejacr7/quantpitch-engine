@@ -70,3 +70,7 @@ def test_report_compares_the_same_matches_and_counts_reasons():
 
 def test_half_results():
     assert sb.grade({"bet": "over-2.25", "ft": "1-1"}) == "half lost" and sb.grade({"bet": "over-1.75", "ft": "1-1"}) == "half won"
+
+
+def test_goal_line_typed_without_the_dash():
+    assert [sb.grade({"bet": "under2", "ft": ft}) for ft in ("0-1", "1-1", "2-1")] == ["won", "returned", "lost"]

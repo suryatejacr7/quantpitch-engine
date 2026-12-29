@@ -74,7 +74,8 @@ def quarter_lines(line):
     return (line - 0.25, line + 0.25) if line * 4 % 2 else (line, line)        # Asian quarter lines are two half bets
 
 def goal_line(bet):
-    m = re.fullmatch(r"(over|under)-(\d+(?:\.(?:0|5|25|75))?)", bet)
+    """over-2.5 or under-3. The dash may be missing, as in under2: calls are also typed in by hand."""
+    m = re.fullmatch(r"(over|under)-?(\d+(?:\.(?:0|5|25|75))?)", bet)
     if not m:
         raise ValueError(f"Unknown bet: {bet}")
     return m[1], float(m[2])
