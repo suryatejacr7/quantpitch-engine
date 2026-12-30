@@ -10,7 +10,7 @@ Research tool. It places no bets. Only the daily picks suggest stakes.
 
 `forecast.py` starts from Pinnacle's margin-free price and corrects it with recent form (results against the
 odds, shots, shots on target, corners, rest). It learns mostly from where the price ended up at kickoff.
-`picks.py` turns that into at most one bet per match: **BET**, **LEAN** (no stake) or **SKIP**, each with its lowest price.
+`picks.py` turns that into at most one bet per match: **BET**, **LEAN** (paper only) or **SKIP**, each with its lowest price.
 
 Tested season by season, 2019-20 to December 2026, always learning on earlier seasons only (26,595 matches):
 
@@ -29,14 +29,14 @@ as past Dafabet prices are not available), wins at 1.20 to 2.20:
 
 The BET profit could be luck. Taking the best price among all bookmakers did better on far more bets:
 +2.7% (±1.8) over 14,573, before any stake limits. Draw No Bet, Double Chance, BTTS and goals picks have no such test, because old
-prices for them are missing or rarely passed the rule. They keep the older rule (2% over Pinnacle) and a small stake.
+prices for them are missing or rarely passed the rule. They keep the older rule (2% over Pinnacle).
 Cups and extra leagues use the price with general corrections only, and were not part of the test: they need the
-2% margin and always get the small stake.
+2% margin.
 
 **Two prices that disagree:** no bet and no ticket leg when Dafabet and Pinnacle, margins removed, are more than 8 points
 apart. That happened for 2 in 10,000 past prices, so one of them is probably out of date, often after team news.
 
-Cells 2 and 3 (`shortlist.py`, `paper.py today`) take their grade, lowest price and stake from `picks.py`, so all three agree. LIKELY there means a possible ticket leg, LIVE a favourite under 1.17.
+Cells 2 and 3 (`shortlist.py`, `paper.py today`) take their grade, lowest price and stake from `picks.py`, so all three agree. PLAN there means a bet of the plan, LIKELY a possible ticket leg, LIVE a favourite under 1.17.
 The older card with quarter-Kelly stakes is gone; the `line` and `model` rows stay in the paper record.
 
 ## Football model and scoreboard (version 4)
@@ -80,10 +80,14 @@ It never says bet or skip. The steps around it are in `Football/RESEARCH.md` in 
 (Thailand, Malaysia, UAE, lower Turkish and Saudi divisions).
 
 ## Stakes and the tier ladder
-The bankroll is read from `bankroll.txt` in the private ledger, or typed with `--bankroll`. Stakes are a share of it: main (wins at 60%+ in the ten tested leagues) / small (all other bets).
-Level 1: 3% / 1.5%. Level 2: 4% / 2% after 50 finished picks. Level 3: 5% / 2.5% after 100. Level 4: 7% / 3.5% after 200.
-Every level above 1 also needs a profit and an average closing-line value above zero (at least 25 closing prices), checked daily,
-so it goes down by itself too. At most 12% a day; 2% / 1% below ₹1,800; never below ₹1,200.
+The bankroll is read from `bankroll.txt` in the private ledger, or typed with `--bankroll`. A normal bet is ₹100 under ₹2,000, ₹150 from ₹2,000 and ₹200 from ₹3,500;
+nothing near the floor of ₹1,200. No daily cap. This is the table in `LADDER.md` (`picks.bet_stake`); the older steps by share of the bankroll are gone.
+
+**The plan** opens Today's picks. One bet per match: a win at 55%+, Draw No Bet at 70%+, BTTS at 60%+ or Double Chance at 75%+ (cut-offs are a judgement, not tested).
+At our price (100 / chance) or better it gets the normal stake, up to 5% under it ₹100, and 8% under for a win at 65%+. The chance never moves. A top-quarter team at home to a
+bottom-quarter team is also ₹100 at 1.30 to 1.45, and bottom-quarter teams are never backed (tested leagues only, from 8 matches a team). When Dafabet has no price saved, the plan
+says which price to look for. Line-ups are not in it. Logged as `plan` and `small`. Win bets on past seasons at Bet365 prices, without line-ups: full price 71% won, -2.8 per ₹100 (±6.2, 412 bets);
+up to 5% under 66%, -2.5 (±1.6, 7,310); 5 to 8% under at 65%+ 72%, -2.7 (±6.9, 307). So relaxing cost nothing extra there, but nothing made a profit either.
 
 The tiers (S, A, B by favourite price and opponent ratio) were tested on 37,000 matches: they sort matches by safety but every
 tier loses 1.6% to 3.3% at one bookmaker's prices, so a tier alone is not a reason to bet. The half-time table gives lowest live
@@ -135,7 +139,7 @@ Double Chance and Draw No Bet prices worked out from them; no BTTS or goals), pr
 | **96%** | -2.5 ±2.0 (78%) | -3.1 ±3.4 (60%) | -7.1 ±5.2 (44%) |
 | 97% | -2.8 ±2.4 (75%) | +2.1 ±4.5 (60%) | 0.0 ±7.6 (44%) |
 
-A match where the two bookmakers disagree on any bet gives no leg. A returned stake counts as won here. 97% leaves a third fewer doubles, and the gap to 96% is within luck. No stake printed is above ₹300.
+A match where the two bookmakers disagree on any bet gives no leg. A returned stake counts as won here. 97% leaves a third fewer doubles, and the gap to 96% is within luck.
 
 **Keep for live:** a favourite under 1.17 gives no leg. It goes on a separate list with the lowest live prices for a win at 0-0 (minute 30 and
 half-time) and for win or draw and a win at 0-1 (minute 30), each 3% above break-even by `live_model.py` and never under 1.17. Profit is not tested.

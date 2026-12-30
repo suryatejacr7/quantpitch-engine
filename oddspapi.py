@@ -129,17 +129,20 @@ def board(codes, start, hours):
         print(f"[!] OddsPapi: {left - 1} requests left this month, this run needs {cost}.")
         return {}, [code_of[t] for t in playing]
 
-    quotes = {}   # fixture id -> [bookmakers]
+    quotes, sent = {}, 0    # fixture id -> [bookmakers]; matches Dafabet was sent for
     for i in range(0, len(playing), BATCH):
         ids = ",".join(map(str, playing[i:i + BATCH]))
         for name in BOOKS:
             for row in get("odds-by-tournaments", tournamentIds=ids, bookmaker=name) or []:
                 f = fixtures.get(row["fixtureId"])
                 book = row.get("bookmakerOdds", {}).get(name)
+                sent += name == BOOKS[1] and bool(f and book)
                 if f and book:
                     bm = _bookmaker(name, book, f["participant1Name"], f["participant2Name"])
                     if bm:
                         quotes.setdefault(row["fixtureId"], []).append(bm)
+    if quotes and not any(b["key"] == BOOKS[1] for books in quotes.values() for b in books):
+        print(f"[!] Dafabet: OddsPapi sent {sent} matches but no usable price. The picks show which price to look for instead.")
     out = {}
     for fid, books in quotes.items():
         f = fixtures[fid]
