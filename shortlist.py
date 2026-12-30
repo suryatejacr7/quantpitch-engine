@@ -51,8 +51,8 @@ def saved_fixtures(hours):
     import comeback
     import paper
     import picks
-    rows, start, slate = [], paper.now(), paper.read_slate()
-    picks.ready(slate)
+    rows, start = [], paper.now()
+    slate, _ = picks.load(start)
     for r in slate:
         ko = paper.iso(r["kickoff_utc"])
         if not start < ko <= start + timedelta(hours=hours):
@@ -67,7 +67,8 @@ def saved_fixtures(hours):
             extra += f" | O2.5 {r['odds_o25']} | U2.5 {r['odds_u25']}"
         rows.append({"lg": r["league"], "home": r["home"], "away": r["away"], "h": h, "d": d, "a": a,
                      "header": f"{r['league']} | {ko.astimezone(IST):%d %b %H:%M} IST | {r['home']} v {r['away']}",
-                     "extra": extra, "advice": ": ".join(picks.advice(r)) + f"\n    Lowest prices: {picks.lowest_prices(r)}",
+                     "extra": extra, "advice": picks.plan_line(r) + f"\n    Our price for each bet: {picks.lowest_prices(r)}".replace(" (no price saved)", "").replace("(no price saved, our estimate)", "(our estimate)")
+                     + (f"\n    If one goal behind, win or draw / win: {p}" if (p := comeback.plan(r)) else ""),
                      "comeback": comeback.favourite(r)})
     return rows
 
@@ -182,6 +183,7 @@ def main():
 
     active = upsert_live_watch(watch_records)
     counts = {k: sum(1 for x in active if x.get("tier") == k) for k in ("S", "A", "B")}
+    print("PLACE or LOOK is the same bet as in Today's picks. 'Our price' is 100 / chance, before kickoff.")
     print(
         f"\n[Live Watch Bridge -> {WATCH_FILE.name}: +{len(watch_records)} new | "
         f"Active: S={counts['S']} A={counts['A']} B={counts['B']} (Total {len(active)})]"

@@ -126,8 +126,8 @@ def test_plan_page_shows_stakes_prices_to_look_for_and_live_price():
     slate = [row(home="Full"), row(home="Small", odds_h="1.45"), row(home="Cheap", odds_h="1.38"), row(home="Blank", odds_h="", odds_d="", odds_a="")]
     page = picks.text(picks.card(slate, at, 2500), 2500, [], at)
     assert page.index("## Plan") < page.index("## Football first")
-    assert "**Full to win** | 65% | 1.55 | ₹150 | 1.42 |" in page and "**Small to win** | 65% | 1.45 | ₹100 | 1.42 |" in page
-    assert "**Blank to win** | 65% | 1.54 | 1.42 |" in page and "No Dafabet prices came in" not in page
+    assert "**Full to win** | 65% | - | 1.55 | ₹150 | 1.42 |" in page and "**Small to win** | 65% | - | 1.45 | ₹100 | 1.42 |" in page
+    assert "**Blank to win** | 65% | - | 1.54 | 1.42 |" in page and "No Dafabet prices came in" not in page
     assert "- Cheap to win" in page and f"take it from {picks.level_price(.65):.2f}" in page
     assert "No Dafabet prices came in" in picks.text(picks.card(slate[3:], at, 2500), 2500, [], at)
     assert "No stakes" in picks.text(picks.card(slate, at, 1200), 1200, [], at)
@@ -167,7 +167,7 @@ def test_half_time_prices_only_for_clear_favourites():
     assert h["level"]["safe"] < h["level"]["win"] < h["behind"]["win"] and 1.8 < h["level"]["win"] < 1.9
     assert picks.half_time(row(p_h="0.15", p_a="0.65", odds_h="6.0", odds_a="1.50"))[0] == "Leeds"
     assert picks.half_time(row(odds_h="2.00", odds_a="3.5")) is None
-    assert picks.half_time(row(odds_d="")) is None
+    assert picks.half_time(row(odds_h="", odds_d="", odds_a=""))[0] == "Arsenal"         # the tier comes from the fair price then
 
 
 def at_ist(clock, day=26):
@@ -191,6 +191,10 @@ def test_leg_is_the_likeliest_bet_without_a_poor_price():
     assert name(more=goals) == "A to win" and name(odds_h="1.40", more=goals) == "Over 3 goals"
 
 
+def at_ist_time(clock):
+    return paper.iso(at_ist(clock))
+
+
 def test_tickets_have_three_legs_at_most_and_one_block_for_each_group():
     slate = [row(home=f"T{i}", odds_h=str(1.5 + i / 100), kickoff_utc=at_ist("20:00")) for i in range(5)]
     slate += [row(home="Early", kickoff_utc=at_ist("15:00")), row(home="Past", kickoff_utc="2026-01-01T00:00:00+00:00")]
@@ -205,8 +209,8 @@ def test_tickets_have_three_legs_at_most_and_one_block_for_each_group():
     everything = picks.text(picks.card(slate, paper.now()), 2000, [], paper.now(), found)
     assert everything.index("## Tickets to place") < everything.index("## Bets where") and "Bet at" not in everything
     assert everything.count("**Also in a ticket above:**") == 1 and "### 1. T4 to win" in everything
-    message = picks.phone(picks.card(slate, paper.now()), found)
-    assert "single: Early to win 1.55" in message and "single: T0 to win 1.50" in message and "Extra double at 2.27" in message
+    message = picks.phone(picks.card(slate, at_ist_time("12:00")), at_ist_time("12:00"))
+    assert "Early to win (Early v Leeds): now 1.55" in message and "PARLAY Mid: T4 to win + T1 to win, not below 2.02" in message
 
 
 def test_one_double_a_day_from_the_likeliest_group():

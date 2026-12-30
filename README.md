@@ -36,7 +36,15 @@ Cups and extra leagues use the price with general corrections only, and were not
 **Two prices that disagree:** no bet and no ticket leg when Dafabet and Pinnacle, margins removed, are more than 8 points
 apart. That happened for 2 in 10,000 past prices, so one of them is probably out of date, often after team news.
 
-Cells 2 and 3 (`shortlist.py`, `paper.py today`) take their grade, lowest price and stake from `picks.py`, so all three agree. PLAN there means a bet of the plan, LIKELY a possible ticket leg, LIVE a favourite under 1.17.
+Today's picks shows the plan, the parlays and the live lists; its DETAILS box adds the older lists and the scoreboard. Cell 2 (`shortlist.py`) sorts the same plan by tier, with the prices to take if
+the favourite goes a goal behind. The old "What to do today" cell repeated both, so it is gone (`paper.py today` still prints it).
+
+**Parlays:** the plan's two likeliest winners in each group of kickoffs, 60% or more each, ₹100. A third leg only when all three are at 80%.
+
+**When Dafabet's prices are missing:** OddsPapi can stop reading Dafabet and mark every match inactive (30 Dec 2026). The last prices are then used for up to 24 hours, shown with their time and
+never logged as bets. Prices typed in Today's picks go on top (`typed.py`), and cell 2 uses them too.
+
+**Logging bets:** cell 3 reads lines such as `Buriram win 1.38 150 won` and saves them to `bets.csv` in quantpitch-ledger. The token needs write access there; otherwise nothing is saved and it says so.
 The older card with quarter-Kelly stakes is gone; the `line` and `model` rows stay in the paper record.
 
 ## Football model and scoreboard (version 4)

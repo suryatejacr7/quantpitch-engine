@@ -106,6 +106,23 @@ def test_says_so_when_dafabet_has_no_prices_at_all(api, capsys):
     assert found["E0"] and "Dafabet: OddsPapi sent 0 matches but no usable price" in capsys.readouterr().out
 
 
+def test_a_stopped_dafabet_feed_gives_its_last_prices_with_their_time(api, capsys):
+    api.fixtures = [_fixture("id1", 1015, "Persija", "Persib")]
+    def dafabet(hours):
+        quote = _odds("id1", "dafabet", (2.3, 3.3, 3.6))
+        quote["bookmakerOdds"]["dafabet"]["bookmakerIsActive"] = False
+        for m in quote["bookmakerOdds"]["dafabet"]["markets"].values():
+            for o in m["outcomes"].values():
+                o["players"]["0"]["changedAt"] = (NOW - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        api.odds = {(1015, "pinnacle"): [_odds("id1", "pinnacle", (2.0, 3.5, 4.0))], (1015, "dafabet"): [quote]}
+        return oddspapi.board(["IDN"], NOW, 24)[0]["IDN"][0]
+    e = dafabet(8)
+    assert paper.parse_event(e)["1x2"]["best"] == [2.3, 3.3, 3.6] and e["old"].startswith(f"{NOW - timedelta(hours=8):%Y-%m-%dT%H:%M}")
+    assert "feed stopped. Using its last prices" in capsys.readouterr().out
+    e = dafabet(30)         # too old to say anything
+    assert paper.parse_event(e)["1x2"]["best"] == [0, 0, 0] and "old" not in e and "no usable price" in capsys.readouterr().out
+
+
 def test_suspended_prices_are_ignored(api):
     api.fixtures = [_fixture("id1", 17, "A", "B")]
     api.odds = {(17, "pinnacle"): [_odds("id1", "pinnacle", (2.0, 3.5, 4.0))],
