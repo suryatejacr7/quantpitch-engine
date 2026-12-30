@@ -6,6 +6,7 @@
 
 Run it from a full clone of quantpitch-engine: the history tells an old copy of a file from your own edit.
 """
+import base64
 import json
 import os
 import shutil
@@ -68,6 +69,29 @@ def _ledger(path, accept="application/vnd.github+json"):
         "Authorization": f"Bearer {token()}", "Accept": accept, "User-Agent": "quantpitch-colab"})
     with urllib.request.urlopen(req, timeout=20) as r:
         return r.read()
+
+def edit(name, change, message):
+    """Read a file in the ledger, pass its text through change() and save it. -> what went wrong, or ''"""
+    for _ in range(3):          # someone else, such as the nightly job, may save at the same moment
+        try:
+            now = json.loads(_ledger(f"contents/{name}"))
+            old = base64.b64decode(now["content"]).decode("utf-8")
+            new = change(old)
+            if new == old:
+                return ""
+            body = json.dumps({"message": message, "sha": now["sha"], "content": base64.b64encode(new.encode("utf-8")).decode()}).encode()
+            req = urllib.request.Request(f"{LEDGER_API}/contents/{name}", data=body, method="PUT", headers={
+                "Authorization": f"Bearer {token()}", "Accept": "application/vnd.github+json", "User-Agent": "quantpitch-colab"})
+            with urllib.request.urlopen(req, timeout=20):
+                return ""
+        except urllib.error.HTTPError as err:
+            if err.code == 409:
+                continue
+            return ("GITHUB_PAT can't write to quantpitch-ledger. It needs Contents: Read and write." if err.code in (401, 403, 404)
+                    else f"GitHub answered {err.code}.")
+        except OSError as err:
+            return f"GitHub can't be reached ({type(err).__name__})."
+    return "the file kept changing. Try again."
 
 def data(folder):
     folder.mkdir(parents=True, exist_ok=True)

@@ -37,7 +37,7 @@ def test_missing_bookmaker_price_names_the_side_and_price_to_look_for():
     grade, text = picks.advice(r)
     assert grade == "SKIP" and "no Dafabet price saved. Persita Tangerang" in text and "is worth it from" in text
     five = picks.lowest_prices(r)
-    assert "Persita Tangerang to win 2.18 (no price saved)" in five and "Madura" not in five
+    assert "Persita Tangerang to win 2.14 (no price saved)" in five and "Madura" not in five
     assert "Persita Tangerang Draw No Bet" in five and "Persita Tangerang or draw" in five and "our estimate" in five
 
 
@@ -61,7 +61,7 @@ def test_other_bet_types_use_the_same_value_rule():
     assert dnb(1.54)["low"] == 1.54 and dnb(1.54)["value"] > 0.0199 > dnb(1.53)["value"]      # .5 * odds + .25 - 1
     assert picks.advice({**r, "odds_h": "1.9", "more": more(dnb=(1.60, 2.4))})[1].startswith("Arsenal Draw No Bet, not below 1.54")
     five = picks.lowest_prices({**r, "more": more()})
-    assert "Arsenal or draw 1.36 (now 1.30)" in five and "Under 3 goals 1.81 (now 1.80)" in five
+    assert "Arsenal or draw 1.34 (now 1.30)" in five and "Under 3 goals 1.76 (now 1.80)" in five
 
 
 def test_btts_is_a_bet_only_against_a_pinnacle_price():

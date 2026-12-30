@@ -109,7 +109,7 @@ def explain(stats):
 
 def main():
     print("PAST RESULTS of the live board's stars. These are not bets for today:"
-          "\ntoday's matches are in cells 2 and 3, and live bets come from cell 5.\n")
+          "\ntoday's matches are in Today's picks and Tiers, and live bets come from the live board.\n")
     if not ALERTS_FILE.exists():
         print("No board_alerts.csv found yet. Run live_board.py during live matches first.")
         return

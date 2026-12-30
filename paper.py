@@ -43,6 +43,7 @@ MAX_GAP = 0.12          # model and market further apart than this: flag, do not
 MIN_ODDS = 1.45         # skip heavy chalk with razor-thin breakeven margins
 MAX_ODDS = 4.50         # cap longshot noise (9.00-19.00 underdogs distort EV & daily cap)
 MODEL_BLEND_W = 0.40    # max weight on raw model prob before computing model-track EV
+OLD_PRICE = "old Dafabet price"      # slate flag, followed by the time of the last price
 BOOK_GAP = 0.08         # Dafabet and Pinnacle further apart: 2 in 10,000 past prices, so one may be out of date
 MIN_MODEL_W = 0.01      # below this the "model" track is only the market again, so it is not logged
 DAILY_CAP_UNITS = 10    # per bet type; flat 1 unit per signal
@@ -460,6 +461,9 @@ def signals(args):
                     if model.ready(h, a):
                         p = model.predict(h, a)
             slate_new.append({**_build_slate_row(lg, ko, home, away, p, markets, weights, parse_more(e)), "event_id": e["id"]})
+            if e.get("old"):        # nobody can still get these prices for sure, so they are never logged as bets
+                slate_new[-1]["flags"] = " | ".join(x for x in (slate_new[-1]["flags"], f"{OLD_PRICE} {e['old']}") if x)
+                loggable = False
             if loggable:        # the other bet types and goal lines, by the same rule as the line track
                 for o in options(slate_new[-1]):
                     if (o["market"] not in ("1x2", "ou25") and o["tested"] and min_o <= o["price"] <= max_o
@@ -570,8 +574,8 @@ def gap(r, o):
         if not prices and line == "2.5":
             prices = [float(r.get(k) or 0) for k in ("odds_o25", "odds_u25")]
         keys, wanted, sharp = {"Draw No Bet": "HA", "BTTS": "YN", "Goals": "OU"}[kind], sel, o["p"]
-    if not prices or min(prices) <= 1:
-        return 0.0
+    if not prices or min(prices) <= 1:      # one price typed by hand: too high for our chance is the only thing to see
+        return max(0.0, o["p"] - 1 / o["price"]) if "typed" in (r.get("flags") or "") and o["price"] > 1 else 0.0
     own = dict(zip(keys, devig(prices)))
     return abs(sharp - sum(own[k] for k in wanted))
 

@@ -96,3 +96,10 @@ def test_star_in_a_league_that_failed_its_test_is_never_verified():
     look = lambda lg: sb.review({"id": "1", "lg": lg, "min": 30, "H": side("A"), "A": side("B")}, "OPEN_GAME -> Over 2.5 Goals", records, True)
     assert look("E0")["verified"] and look("IND2")["verified"] and not look("AUSW")["verified"]
     assert any("could not be tested" in c for c in look("IND2")["cons"])
+
+
+def test_the_board_asks_for_the_match_day_in_new_york():
+    from datetime import datetime, timezone
+    days = lambda *t: live_board.espn_days(datetime(2026, 12, 30, *t, tzinfo=timezone.utc))
+    assert days(6, 0) == ["20261230", "20261229"]       # 11:30 IST: matches from before midnight in New York may still be on
+    assert days(19, 0) == ["20261230"] and days(3, 0) == ["20261229"]

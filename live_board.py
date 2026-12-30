@@ -2,6 +2,7 @@ import csv, json, re, sys, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 IST = timezone(timedelta(hours=5, minutes=30))
 APP = Path(__file__).resolve().parent
@@ -64,19 +65,29 @@ def find_watch_entry(m, watch_entries):
             return entry
     return None
 
+def espn_days(at=None):
+    """The match days to ask ESPN for. Its days follow New York, and without a date it jumps to the next match day while a
+    match is still on (seen 30 Dec 2026: Brisbane v Perth, women). Just after midnight there, late matches belong to the day before."""
+    at = (at or datetime.now(timezone.utc)).astimezone(ZoneInfo("America/New_York"))
+    days = [at] if at.hour >= 4 else [at, at - timedelta(days=1)]
+    return [f"{d:%Y%m%d}" for d in days]
+
 def fetch_league(item):
     code, slug = item
-    url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard"
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=6) as r:
-            data = json.loads(r.read().decode("utf-8"))
-    except Exception:
-        FAILED.add(code)
-        return []
+    events = {}
+    for day in espn_days():
+        url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard?dates={day}"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=6) as r:
+                data = json.loads(r.read().decode("utf-8"))
+        except Exception:
+            FAILED.add(code)
+            return []
+        events |= {ev.get("id"): ev for ev in data.get("events", [])}
 
     out = []
-    for ev in data.get("events", []):
+    for ev in events.values():
         st = ev.get("status", {})
         state = st.get("type", {}).get("state", "")
         if state != "in":
