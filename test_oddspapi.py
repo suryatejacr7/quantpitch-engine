@@ -99,6 +99,13 @@ def test_stops_before_the_monthly_limit(api):
     assert [c[0] for c in api.calls] == ["fixtures"]
 
 
+def test_says_so_when_dafabet_has_no_prices_at_all(api, capsys):
+    api.fixtures = [_fixture("id1", 17, "Arsenal", "Leeds")]
+    api.odds = {(17, "pinnacle"): [_odds("id1", "pinnacle", (1.5, 4.5, 7.0))]}
+    found, _ = oddspapi.board(["E0"], paper.now(), 30)
+    assert found["E0"] and "Dafabet: OddsPapi sent 0 matches but no usable price" in capsys.readouterr().out
+
+
 def test_suspended_prices_are_ignored(api):
     api.fixtures = [_fixture("id1", 17, "A", "B")]
     api.odds = {(17, "pinnacle"): [_odds("id1", "pinnacle", (2.0, 3.5, 4.0))],

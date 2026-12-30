@@ -65,13 +65,10 @@ def test_grades_and_lowest_price():
     assert picks.choose(row(flags="no Pinnacle 1X2", f_h=""))  == ("SKIP", None)
 
 
-def test_untested_leagues_need_the_wider_margin_and_get_the_small_stake():
+def test_untested_leagues_need_the_wider_margin():
     assert picks.choose(row(league="THA", odds_h="1.55"))[0] == "LEAN"
-    grade, o, r, share = picks.card([row(league="THA", odds_h="1.60")], paper.now())[0]
-    assert (grade, o["low"], share) == ("BET", 1.57, picks.LEVELS[0][2])
-    assert "don't cover this competition" in picks.stake_reason(r, o, share, 2000)
-    assert picks.stake_reason(row(), {"bet": "Win", "p": 0.65}, 0.03, 2000).startswith("full size")
-    assert "₹1,470 of ₹2,000" in picks.stake_reason(row(), {"bet": "Win", "p": 0.65}, 0.03, 2000)
+    grade, o, r, stake = picks.card([row(league="THA", odds_h="1.60")], paper.now(), 2500)[0]
+    assert (grade, o["low"], stake) == ("BET", 1.57, 150)
 
 
 def test_goals_only_when_no_other_type_fits():
@@ -88,10 +85,52 @@ def test_goals_only_when_no_other_type_fits():
     assert "2 goals loses half" in low("O") and "2 goals wins half" in low("U")
 
 
-def test_at_most_four_stakes_a_day():
-    day = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT10:00:00+00:00")
-    rows = picks.card([row(home=f"T{i}", kickoff_utc=day) for i in range(6)], paper.now())
-    assert [x[3] for x in rows] == [picks.LEVELS[0][1]] * 4 + [0, 0]
+def test_stakes_follow_the_bankroll_table_without_a_daily_cap():
+    assert [picks.bet_stake(b) for b in (1200, 1299, 1300, 1999, 2000, 2500, 3499, 3500)] == [0, 0, 100, 100, 150, 150, 150, 200]
+    assert [x[3] for x in picks.card([row(home=f"T{i}") for i in range(6)], paper.now(), 2500)] == [150] * 6
+
+
+def test_plan_relaxes_the_price_but_never_the_chance():
+    what = lambda **x: (p := picks.plan(row(**x))) and (p[0], p[2], p[3])
+    assert what(odds_h="1.54") == ("full", 1.54, 1.42)             # 65%: full price 1.54, down to 8% under it
+    assert what(odds_h="1.42") == ("small", 1.54, 1.42) and what(odds_h="1.41") == ("low", 1.54, 1.42)
+    sixty = dict(p_h="0.6", p_d="0.22", p_a="0.18", f_h="0.6", f_d="0.22", f_a="0.18", odds_d="4.2", odds_a="5.2")
+    assert what(**sixty, odds_h="1.59") == ("small", 1.67, 1.59) and what(**sixty, odds_h="1.58")[0] == "low"      # 5% under 65%
+    assert what(odds_h="", odds_d="", odds_a="") == ("look", 1.54, 1.42)
+    assert what(odds_h="1.95") is None                             # the two bookmakers disagree: news first
+    weak = dict(p_h="0.4", p_d="0.28", p_a="0.32", f_h="0.4", f_d="0.28", f_a="0.32")
+    assert what(**weak, odds_h="2.3", odds_d="3.3", odds_a="2.9") is None and picks.plan(row(**weak)) is None
+
+
+def test_plan_leaves_out_bottom_teams_and_likes_a_top_team_at_home_to_one():
+    assert picks.plan(row(rank_h="0.8", rank_a="0.9")) is None
+    cheap = dict(p_h="0.62", p_d="0.22", p_a="0.16", f_h="0.62", f_d="0.22", f_a="0.16", odds_h="1.45", odds_d="4.4", odds_a="7.0")
+    assert picks.plan(row(**cheap))[0] == "low"
+    assert picks.plan(row(**cheap, rank_h="0.1", rank_a="0.9"))[0] == "small"
+    assert picks.plan(row(**{**cheap, "odds_h": "1.47"}, rank_h="0.1", rank_a="0.9"))[0] == "low"      # only 1.30 to 1.45
+
+
+def test_table_ranks_teams_by_points_this_season():
+    teams = [f"T{i:02}" for i in range(12)]         # the lower number always wins at home and away
+    past = pd.DataFrame([{"league": "E0", "season": "2627", "home": h, "away": a, "hg": float(h < a), "ag": float(a < h)}
+                         for h in teams for a in teams if h != a])
+    slate = [row(home="T00", away="T11"), row(home="T05", away="Unknown"), row(league="THA", home="T00")]
+    picks.add_table(slate, past)
+    assert (slate[0]["rank_h"], slate[0]["rank_a"]) == (0, 1) and slate[1]["rank_a"] == "" and "rank_h" not in slate[2]
+    picks.add_table(new := [row(home="T00", away="T11")], past[:30])
+    assert "rank_h" not in new[0]                   # too early in the season
+
+
+def test_plan_page_shows_stakes_prices_to_look_for_and_live_price():
+    at = datetime.now(timezone.utc)
+    slate = [row(home="Full"), row(home="Small", odds_h="1.45"), row(home="Cheap", odds_h="1.38"), row(home="Blank", odds_h="", odds_d="", odds_a="")]
+    page = picks.text(picks.card(slate, at, 2500), 2500, [], at)
+    assert page.index("## Plan") < page.index("## Football first")
+    assert "**Full to win** | 65% | 1.55 | ₹150 | 1.42 |" in page and "**Small to win** | 65% | 1.45 | ₹100 | 1.42 |" in page
+    assert "**Blank to win** | 65% | 1.54 | 1.42 |" in page and "No Dafabet prices came in" not in page
+    assert "- Cheap to win" in page and f"take it from {picks.level_price(.65):.2f}" in page
+    assert "No Dafabet prices came in" in picks.text(picks.card(slate[3:], at, 2500), 2500, [], at)
+    assert "No stakes" in picks.text(picks.card(slate, at, 1200), 1200, [], at)
 
 
 def test_nightly_logs_once_writes_the_page_and_settles(tmp_path, monkeypatch, capsys):
@@ -108,38 +147,18 @@ def test_nightly_logs_once_writes_the_page_and_settles(tmp_path, monkeypatch, ca
     picks.nightly(2000), picks.nightly(2000)
     ledger = paper.read_ledger()
     assert [(r["track"], r["home"]) for r in ledger] == [
-        ("pick", "Arsenal"), ("lean", "Porto"), ("likely", "Arsenal"), ("likely", "Porto")]     # paid scores only for bets
+        ("pick", "Arsenal"), ("lean", "Porto"), ("likely", "Arsenal"), ("likely", "Porto"),
+        ("plan", "Arsenal"), ("small", "Porto")]     # paid scores only for bets
     page = (tmp_path / "PICKS.md").read_text(encoding="utf-8")
-    assert "Arsenal to win" in page and "₹60" in page and "level 1 of 4" in page and "| Bets | 0 | 0 | - | - | - | 1 |" in page
+    assert "Arsenal to win" in page and "₹150" in page and "| Bets | 0 | 0 | - | - | - | 1 |" in page
     assert paper.read_slate()[0]["f_h"] and paper.read_slate()[0]["event_id"] == "id1"
     paper.settle_row(ledger[0], pd.Series({"hg": 2, "ag": 0, "ch": 1.5, "cd": 4.2, "ca": 7.0}))
     assert ledger[0]["status"] == "won" and ledger[0]["clv"]
     capsys.readouterr()
     paper.today(type("A", (), {"bankroll": 2000})())
     out = capsys.readouterr().out           # cell 3 shows the same bet, price and stake
-    assert "(1 BET | 2 LIKELY | 0 LIVE | 0 SKIP)" in out and "Arsenal to win, not below 1.5" in out and "Suggested stake ₹60" in out
+    assert "(1 BET | 2 PLAN | 0 LIKELY | 0 LIVE | 0 SKIP)" in out and "Arsenal to win, not below 1.5" in out and "Suggested stake ₹150" in out
     assert "Kelly" not in out
-
-
-def done(n, pnl=0.5, clv=0.01):
-    return [{"track": "pick", "status": "won", "pnl": pnl, "clv": clv} for _ in range(n)]
-
-
-def test_stakes_go_up_only_with_profit_and_closing_price():
-    level = lambda ledger, bankroll=2000: picks.stakes(ledger, bankroll)[:3]
-    assert level([]) == level(done(49)) == (1, 0.03, 0.015)
-    assert level(done(50)) == (2, 0.04, 0.02) and level(done(100))[0] == 3 and level(done(200)) == (4, 0.07, 0.035)
-    assert level(done(200, pnl=-0.1))[0] == level(done(200, clv=-0.01))[0] == level(done(200, clv=""))[0] == 1
-    assert level(done(200), 1700) == (0, *picks.SAFE)
-
-
-def test_daily_cap_and_floor():
-    day = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT10:00:00+00:00")
-    slate = [row(home=f"T{i}", kickoff_utc=day) for i in range(4)]
-    shares = lambda bankroll, main: [x[3] for x in picks.card(slate, paper.now(), bankroll, main, main / 2)]
-    assert shares(2000, 0.07) == pytest.approx([0.07, 0.05, 0, 0])
-    assert sum(shares(1220, 0.02)) * 1220 <= 20 + 1e-6
-    assert shares(1200, 0.02) == shares(900, 0.02) == [0] * 4
 
 
 def test_half_time_prices_only_for_clear_favourites():
@@ -252,13 +271,12 @@ def test_a_leg_may_drop_a_little_before_it_is_left_out():
     assert 0.2 + 0.8 * dnb["p"] * picks.still_fine(dnb) == pytest.approx(0.94, abs=0.006)
 
 
-def test_parlays_on_paper_and_stake_limit():
+def test_parlays_on_paper():
     leg = lambda p, status, pnl, clock="20:00": {"track": "likely", "kickoff_utc": at_ist(clock), "model_p": p, "ev": 0, "status": status, "pnl": pnl, "odds": 1.5}
     won = [leg(.8, "won", .3), leg(.7, "won", .5)]
     assert picks.parlays(won + [leg(.66, "lost", -1), leg(.9, "lost", -1, "23:00")], 2) == [(pytest.approx(0.95), 2.25)]
     assert picks.parlays(won + [leg(.66, "lost", -1)], 3) == [(-1, 1.5 ** 3)] and picks.parlays(won, 3) == []
     assert picks.parlays([won[0], leg(.7, "open", "")], 2) == []
-    assert picks._rupees(0.07, 10000) == picks.MAX_STAKE == 300
 
 
 def test_results_show_win_rate_next_to_profit():
@@ -331,7 +349,7 @@ def test_full_list_shows_every_fitting_match_and_says_why_the_others_are_out():
     slate = good + out
     assert len(picks.likely(slate, at)) == 3
     assert all(picks.leg(r) in picks.fitting(r) for r in good) and not any(picks.fitting(r) for r in out)
-    page = picks.text(picks.card(slate, at, 3000, 0.03, 0.02), 3000, [], at, picks.likely(slate, at))
+    page = picks.text(picks.card(slate, at, 3000), 3000, [], at, picks.likely(slate, at))
     assert "fits (5 of 10 checked)" in page and "Left out, and why (5)" in page
     left = page.split("## Left out, and why")[1]
     for home, why in (("Short", "is under 1.17, only for live"), ("Unpriced", "no Dafabet price saved"), ("Even", "no bet with a saved price reaches 60%"),
